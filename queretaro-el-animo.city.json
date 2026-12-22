@@ -11,12 +11,12 @@
     "calles": "1,158"
   },
   "engine": "Three.js + Vite",
-  "live_url": "https://TU-USUARIO.github.io/queretaro-el-animo-3d/",
-  "repo_url": "https://github.com/TU-USUARIO/queretaro-el-animo-3d",
+  "live_url": "https://isaaccapitanachi.github.io/queretaro-el-animo-3d/",
+  "repo_url": "https://github.com/isaaccapitanachi/queretaro-el-animo-3d",
   "author": {
-    "name": "Tu Nombre",
-    "handle": "@tuusuario",
-    "github": "https://github.com/TU-USUARIO"
+    "name": "Isaac Capitanachi",
+    "handle": "@isaaccapitanachi",
+    "github": "https://github.com/isaaccapitanachi"
   },
   "data_sources": ["OpenStreetMap"],
   "license": "MIT",
