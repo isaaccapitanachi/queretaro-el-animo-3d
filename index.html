@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Querétaro 3D · El Ánimo por Los Arcos y el Centro Histórico</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23a83c38'/%3E%3Cpath d='M10 46V28a10 10 0 0 1 20 0v18h4V28a10 10 0 0 1 20 0v18' fill='none' stroke='%23f7c600' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="Recorrido interactivo en 3D por el Centro Histórico, Calzada de los Arcos, Bernardo Quintana y Constituyentes en Santiago de Querétaro a bordo de la famosa camioneta amarilla de El Ánimo."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <!-- Floating comic shout layer -->
+      <div id="shout-layer" aria-hidden="true"></div>
+
+      <!-- Loading screen -->
+      <div id="loader">
+        <div class="loader-card">
+          <div class="loader-badge">México 3D · Querétaro</div>
+          <h1>Querétaro en 3D</h1>
+          <p class="loader-sub">Subiendo a la camioneta amarilla de <strong>El Ánimo</strong>...</p>
+          <div class="loader-bar"><div id="loader-fill"></div></div>
+          <span id="loader-status">Cargando trazo real de OpenStreetMap</span>
+        </div>
+      </div>
+
+      <!-- Minimal top-left identity -->
+      <header class="hud-title">
+        <div class="title-pill">
+          <span class="title-accent" aria-hidden="true"></span>
+          <div>
+            <h1 class="brand-name">Querétaro 3D</h1>
+            <p class="brand-sub" id="location-label">Calzada de los Arcos · Centro</p>
+          </div>
+        </div>
+      </header>
+
+      <!-- Top-right quick controls (Time & Camera) -->
+      <div class="hud-top-right">
+        <div class="seg-group" role="group" aria-label="Hora del día">
+          <button type="button" class="seg-btn active" data-time="day" title="Día soleado">Día</button>
+          <button type="button" class="seg-btn" data-time="sunset" title="Atardecer sobre cantera rosa">Atardecer</button>
+          <button type="button" class="seg-btn" data-time="night" title="Noche con Los Arcos iluminados">Noche</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="Cámara">
+          <button type="button" class="seg-btn active" data-cam="chase" title="Cámara persecución (C)">Auto</button>
+          <button type="button" class="seg-btn" data-cam="hood" title="Vista desde cabina">Cabina</button>
+          <button type="button" class="seg-btn" data-cam="orbit" title="Vista aérea libre">Aérea</button>
+        </div>
+        <button type="button" id="btn-audio" class="icon-btn" title="Activar/silenciar sonido" aria-label="Sonido">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+            <path id="audio-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Bottom-left minimap + landmark jump -->
+      <aside class="hud-map">
+        <div class="minimap-frame">
+          <canvas id="minimap" width="196" height="128"></canvas>
+          <div class="minimap-meta">
+            <span id="speed-readout">0 km/h</span>
+            <span id="heading-readout">O</span>
+          </div>
+        </div>
+        <nav class="spot-strip" aria-label="Ir a un punto emblemático">
+          <button type="button" class="spot-chip active" data-spot="arcos">Los Arcos</button>
+          <button type="button" class="spot-chip" data-spot="bq">B. Quintana</button>
+          <button type="button" class="spot-chip" data-spot="mirador">Mirador</button>
+          <button type="button" class="spot-chip" data-spot="cruz">La Cruz</button>
+          <button type="button" class="spot-chip" data-spot="armas">Plaza de Armas</button>
+          <button type="button" class="spot-chip" data-spot="zenea">Jardín Zenea</button>
+          <button type="button" class="spot-chip" data-spot="alameda">Alameda</button>
+          <button type="button" class="spot-chip" data-spot="mercado">Mercado Cruz</button>
+        </nav>
+      </aside>
+
+      <!-- Bottom-right action button & subtle key hints -->
+      <div class="hud-actions">
+        <button type="button" id="btn-animo" class="animo-cta" title="Tocar claxon y gritar ¡ÁNIMO! (H)">
+          ¡ÁNIMO!
+        </button>
+        <div class="keys-hint" aria-label="Controles de teclado">
+          <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> manejar · <kbd>H</kbd> claxon · <kbd>C</kbd> cámara
+        </div>
+      </div>
+
+      <!-- Touch driving controls (shown on coarse pointers / narrow screens) -->
+      <div class="touch-controls" id="touch-controls">
+        <div class="touch-cluster">
+          <button type="button" class="touch-btn" data-key="ArrowLeft" aria-label="Izquierda">◀</button>
+          <button type="button" class="touch-btn" data-key="ArrowRight" aria-label="Derecha">▶</button>
+        </div>
+        <div class="touch-cluster">
+          <button type="button" class="touch-btn" data-key="ArrowDown" aria-label="Reversa">▼</button>
+          <button type="button" class="touch-btn gas" data-key="ArrowUp" aria-label="Acelerar">▲</button>
+        </div>
+      </div>
+
+      <!-- Attribution -->
+      <footer class="hud-credit">
+        Datos: © OpenStreetMap contributors · Homenaje a Pedro González «El Ánimo» · Para <a href="https://coystan.github.io/mexico-3d/" target="_blank" rel="noreferrer">México 3D</a>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

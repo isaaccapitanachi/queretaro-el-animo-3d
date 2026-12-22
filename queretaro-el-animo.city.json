@@ -1,0 +1,24 @@
+{
+  "id": "queretaro-el-animo",
+  "name": "Querétaro · El Ánimo 3D",
+  "state": "Querétaro",
+  "kind": "game",
+  "center": [-100.385, 20.593],
+  "summary": "Recorre el Centro Histórico, Calzada de los Arcos, Bernardo Quintana y Constituyentes a bordo de la camioneta amarilla de El Ánimo.",
+  "stats": {
+    "edificios": "4,203",
+    "arcos": "74",
+    "calles": "1,158"
+  },
+  "engine": "Three.js + Vite",
+  "live_url": "https://TU-USUARIO.github.io/queretaro-el-animo-3d/",
+  "repo_url": "https://github.com/TU-USUARIO/queretaro-el-animo-3d",
+  "author": {
+    "name": "Tu Nombre",
+    "handle": "@tuusuario",
+    "github": "https://github.com/TU-USUARIO"
+  },
+  "data_sources": ["OpenStreetMap"],
+  "license": "MIT",
+  "status": "beta"
+}
