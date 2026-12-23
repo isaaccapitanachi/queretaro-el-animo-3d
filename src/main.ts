@@ -61,7 +61,7 @@ async function init() {
 
   // --- THREE.JS RENDERER & SCENE ---
   type RenderStyle = 'ps1' | 'hd'
-  const PS1_TARGET_HEIGHT = 270 // Suave 480x270 at 16:9
+  const PS1_TARGET_HEIGHT = 360 // Crisp retro 640x360 at 16:9
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
