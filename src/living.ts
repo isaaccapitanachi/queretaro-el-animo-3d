@@ -1,7 +1,13 @@
 import * as THREE from 'three'
 import type { CityData, TimeOfDay } from './types'
 import { bqLaneCenter, bqLoc, bqTrafficElevation, bqUnloc } from './arcosCrossing'
-import { applyPs1Filter, getPs1RoofTexture, getPs1StuccoTexture } from './ps1Textures'
+import {
+  applyPs1Filter,
+  getPs1GrassTexture,
+  getPs1RoofTexture,
+  getPs1SidewalkTexture,
+  getPs1StuccoTexture
+} from './ps1Textures'
 import { loadPs1Glb, type LoadedGlb } from './glbLoader'
 
 export interface LivingWorld {
@@ -977,6 +983,61 @@ function buildAlamedaPerimeterAndGomezMorin(
   stSign.position.set(0, 5.1, 3.85); brt.add(stSign)
   group.add(brt)
 
+  // --- 1b. ALAMEDA SOUTH ESPLANADE APRON & CONSTITUYENTES BIKE BOX / CROSSWALK (drone ref alameda_06.png!) ---
+  const brtY = brt.position.y
+  const brtRelY = (lx: number, lz: number, offset = 0) =>
+    sampleY(-204.1 + lx * cosC + lz * sinC, 706.6 - lx * sinC + lz * cosC) + offset - brtY
+
+  // Pale-stone esplanade apron flush outside alameda_facade.glb (stops clear of westbound lane at z≈-11.8!)
+  const apronTex = getPs1SidewalkTexture().clone()
+  apronTex.repeat.set(4, 0.6)
+  apronTex.needsUpdate = true
+  const apronMat = new THREE.MeshStandardMaterial({
+    color: 0xf4eee4,
+    map: apronTex,
+    roughness: 0.9,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  })
+  const apronY = brtRelY(-35.9, -18.5, 0)
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(56, 0.74, 4.8), apronMat)
+  apron.position.set(-35.9, apronY - 0.235, -18.5) // top at +0.135m, skirt buried to -0.605m
+  apron.receiveShadow = true
+  apron.userData.noPs1Snap = true
+  brt.add(apron)
+
+  // Green bike box + white zebra crosswalk stripes right beside west end of Estación Alameda (alameda_06.png)
+  const brtWhitePaint = new THREE.MeshBasicMaterial({
+    color: 0xf4f4ee,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5
+  })
+  const brtBikePaint = new THREE.MeshBasicMaterial({
+    color: 0x2ea84f,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5
+  })
+  const bikeBox = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 5.6), brtBikePaint)
+  bikeBox.rotation.x = -Math.PI / 2
+  bikeBox.position.set(-23.0, brtRelY(-23.0, -10.8, 0.145), -10.8)
+  bikeBox.userData.noPs1Snap = true
+  brt.add(bikeBox)
+  const bikeStopLine = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 5.6), brtWhitePaint)
+  bikeStopLine.rotation.x = -Math.PI / 2
+  bikeStopLine.position.set(-25.8, brtRelY(-25.8, -10.8, 0.15), -10.8)
+  bikeStopLine.userData.noPs1Snap = true
+  brt.add(bikeStopLine)
+  for (let sz = -4.8; sz >= -15.2; sz -= 1.3) {
+    const stripe = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.56), brtWhitePaint)
+    stripe.rotation.x = -Math.PI / 2
+    stripe.position.set(-30.0, brtRelY(-30.0, sz, 0.148), sz)
+    stripe.userData.noPs1Snap = true
+    brt.add(stripe)
+  }
+
   // --- 2. CENTRO EDUCATIVO Y CULTURAL MANUEL GÓMEZ MORÍN + ESTADIO OLÍMPICO FLOODLIGHTS! ---
   const gm = new THREE.Group()
   const gmY = sampleY(-252, 770)
@@ -1048,6 +1109,197 @@ function buildAlamedaPerimeterAndGomezMorin(
     )
     bank.position.set(fx, 34.5 + mdy, fz); gm.add(bank)
   }
+
+  // --- 2b. ESTADIO OLÍMPICO DE QUERÉTARO (turquoise oval track, golden-olive turf, stepped grandstands — gm_04/05.png!) ---
+  const stCx = -7.0
+  const stCz = 118.0
+  let stMaxY = -Infinity
+  for (let ox = -44; ox <= 44; ox += 11) {
+    for (let oz = -30; oz <= 30; oz += 10) {
+      const fx = stCx + ox
+      const fz = stCz + oz
+      const sy = sampleY(-252 + fx * cosC + fz * sinC, 770 - fx * sinC + fz * cosC)
+      if (sy > stMaxY) stMaxY = sy
+    }
+  }
+  const estadio = new THREE.Group()
+  estadio.position.set(stCx, stMaxY + 0.08 - gmY, stCz)
+
+  const makeStadiumShape = (straightHalf: number, r: number): THREE.Shape => {
+    const s = new THREE.Shape()
+    s.absarc(straightHalf, 0, r, -Math.PI / 2, Math.PI / 2, false)
+    s.absarc(-straightHalf, 0, r, Math.PI / 2, Math.PI * 1.5, false)
+    s.closePath()
+    return s
+  }
+
+  // Buried concrete oval foundation skirt so stadium sits solid on gentle slope
+  const stApronShape = makeStadiumShape(19.0, 23.6)
+  const stApronGeo = new THREE.ExtrudeGeometry(stApronShape, { depth: 1.92, bevelEnabled: false, curveSegments: 20 })
+  stApronGeo.rotateX(Math.PI / 2) // extrudes downward -Y from y=0 to y=-1.92
+  const stApron = new THREE.Mesh(
+    stApronGeo,
+    new THREE.MeshStandardMaterial({ color: 0xb2b0a8, roughness: 0.92 })
+  )
+  stApron.position.y = 0.08
+  stApron.receiveShadow = true
+  stApron.userData.noPs1Snap = true
+  estadio.add(stApron)
+
+  // Electric turquoise-blue running track with crisp white PS1 lane stripes (gm_04.png / gm_05.png!)
+  const trackTex = makeSignTex(128, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#0d92ac'
+    ctx.fillRect(0, 0, w, h)
+    for (let y = 0; y < h; y += 2) {
+      for (let x = 0; x < w; x += 2) {
+        if ((x * 37 + y * 91) % 19 === 0) {
+          ctx.fillStyle = 'rgba(255,255,255,0.06)'
+          ctx.fillRect(x, y, 2, 2)
+        }
+      }
+    }
+    ctx.fillStyle = 'rgba(244,250,252,0.75)'
+    for (const ly of [18, 42, 66, 90, 112]) ctx.fillRect(0, ly, w, 2)
+  })
+  trackTex.wrapS = THREE.RepeatWrapping
+  trackTex.wrapT = THREE.RepeatWrapping
+  trackTex.repeat.set(0.08, 0.08)
+
+  const trackShape = makeStadiumShape(19.0, 22.0)
+  const trackHole = new THREE.Path()
+  trackHole.absarc(19.0, 0, 16.4, -Math.PI / 2, Math.PI / 2, false)
+  trackHole.absarc(-19.0, 0, 16.4, Math.PI / 2, Math.PI * 1.5, false)
+  trackHole.closePath()
+  trackShape.holes.push(trackHole)
+  const trackGeo = new THREE.ShapeGeometry(trackShape, 24)
+  trackGeo.rotateX(-Math.PI / 2)
+  const trackMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: trackTex,
+    roughness: 0.78,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  })
+  const trackMesh = new THREE.Mesh(trackGeo, trackMat)
+  trackMesh.position.y = 0.14
+  trackMesh.receiveShadow = true
+  trackMesh.userData.noPs1Snap = true
+  estadio.add(trackMesh)
+
+  // Crisp white oval lane rings directly on track surface
+  const stLineMat = new THREE.MeshBasicMaterial({
+    color: 0xf4f8fa,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4
+  })
+  for (const rLane of [16.5, 18.2, 20.0, 21.85]) {
+    const laneOuter = makeStadiumShape(19.0, rLane + 0.16)
+    const laneInner = new THREE.Path()
+    laneInner.absarc(19.0, 0, rLane, -Math.PI / 2, Math.PI / 2, false)
+    laneInner.absarc(-19.0, 0, rLane, Math.PI / 2, Math.PI * 1.5, false)
+    laneInner.closePath()
+    laneOuter.holes.push(laneInner)
+    const laneGeo = new THREE.ShapeGeometry(laneOuter, 24)
+    laneGeo.rotateX(-Math.PI / 2)
+    const laneMesh = new THREE.Mesh(laneGeo, stLineMat)
+    laneMesh.position.y = 0.155
+    laneMesh.userData.noPs1Snap = true
+    estadio.add(laneMesh)
+  }
+
+  // Warm golden-olive inner grass pitch (gm_05.png!) — ShapeGeometry UVs are in meters
+  const pitchGrassTex = getPs1GrassTexture().clone()
+  pitchGrassTex.repeat.set(0.14, 0.14)
+  pitchGrassTex.needsUpdate = true
+  const turfGeo = new THREE.ShapeGeometry(makeStadiumShape(19.0, 16.4), 24)
+  turfGeo.rotateX(-Math.PI / 2)
+  const turfMesh = new THREE.Mesh(
+    turfGeo,
+    new THREE.MeshStandardMaterial({
+      color: 0xd8cb6e,
+      map: pitchGrassTex,
+      roughness: 0.94,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    })
+  )
+  turfMesh.position.y = 0.13
+  turfMesh.receiveShadow = true
+  turfMesh.userData.noPs1Snap = true
+  estadio.add(turfMesh)
+
+  // Soccer pitch white markings (38m × 24m) & tiny goals
+  const addLine = (w: number, d: number, x: number, z: number) => {
+    const lm = new THREE.Mesh(new THREE.PlaneGeometry(w, d), stLineMat)
+    lm.rotation.x = -Math.PI / 2
+    lm.position.set(x, 0.165, z)
+    lm.userData.noPs1Snap = true
+    estadio.add(lm)
+  }
+  addLine(38.0, 0.24, 0, -12.0)
+  addLine(38.0, 0.24, 0, 12.0)
+  addLine(0.24, 24.0, -19.0, 0)
+  addLine(0.24, 24.0, 19.0, 0)
+  addLine(0.24, 24.0, 0, 0)
+  const centerCircle = new THREE.Mesh(new THREE.RingGeometry(3.4, 3.64, 20), stLineMat)
+  centerCircle.rotation.x = -Math.PI / 2
+  centerCircle.position.set(0, 0.165, 0)
+  centerCircle.userData.noPs1Snap = true
+  estadio.add(centerCircle)
+  for (const gx of [-19.0, 19.0]) {
+    const sign = gx < 0 ? 1 : -1
+    addLine(6.2, 0.22, gx + sign * 3.1, -6.2)
+    addLine(6.2, 0.22, gx + sign * 3.1, 6.2)
+    addLine(0.22, 12.4, gx + sign * 6.2, 0)
+    // Crisp 3-bar white soccer goal frame (2 posts + crossbar)
+    const gxPos = gx - sign * 0.4
+    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 5.4), stLineMat)
+    crossbar.position.set(gxPos, 2.0, 0)
+    estadio.add(crossbar)
+    for (const pz of [-2.65, 2.65]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.0, 0.14), stLineMat)
+      post.position.set(gxPos, 1.05, pz)
+      estadio.add(post)
+    }
+  }
+
+  // Low blue-gray stepped concrete grandstands + slim dark steel roof canopy frame along N/S flanks
+  const standConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5f6e78, roughness: 0.88 })
+  const standSeatMat = new THREE.MeshStandardMaterial({ color: 0x32647e, roughness: 0.72 })
+  for (const side of [-1, 1]) {
+    const sg = new THREE.Group()
+    sg.position.set(0, 0, side * 24.2)
+    // Buried -1.8 m foundation skirt
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(44, 1.85, 6.6), standConcreteMat)
+    skirt.position.set(0, -0.88, side * 2.8)
+    sg.add(skirt)
+    // 4 stepped concrete seating tiers
+    for (let t = 0; t < 4; t++) {
+      const h = 0.85 + t * 0.85
+      const step = new THREE.Mesh(new THREE.BoxGeometry(44, h, 1.55), t % 2 === 0 ? standSeatMat : standConcreteMat)
+      step.position.set(0, h * 0.5, side * (0.8 + t * 1.5))
+      step.castShadow = true
+      step.receiveShadow = true
+      sg.add(step)
+    }
+    // Slim dark steel roof canopy + rear columns
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(45, 0.24, 6.4), darkSteel)
+    canopy.position.set(0, 5.8, side * 3.1)
+    canopy.rotation.x = side * -0.1
+    canopy.castShadow = true
+    sg.add(canopy)
+    for (let px = -19; px <= 19; px += 9.5) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.28, 5.9, 0.28), darkSteel)
+      col.position.set(px, 2.95, side * 5.8)
+      sg.add(col)
+    }
+    estadio.add(sg)
+  }
+
+  gm.add(estadio)
   group.add(gm)
 
   // --- 3. HOTEL MIRABEL (iconic white modernist hotel + bright RED-ORANGE vertical elevator tower at -355, 806 — sheet_06!) ---

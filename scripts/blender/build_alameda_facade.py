@@ -39,11 +39,11 @@ def _make_image(name: str, rgba: np.ndarray) -> bpy.types.Image:
 def make_cantera_rosa_tex(seed: int = 42, pale: bool = False) -> bpy.types.Image:
     w, h = 64, 64
     rng = np.random.default_rng(seed)
-    base = np.array([0.84, 0.72, 0.63] if pale else [0.76, 0.50, 0.41], dtype=np.float32)
+    # Bright off-white/cream pale cantera matching alameda_04.png central arch & trim
+    base = np.array([0.92, 0.88, 0.81] if pale else [0.82, 0.56, 0.45], dtype=np.float32)
     img = np.ones((h, w, 4), dtype=np.float32)
     img[:, :, :3] = base
 
-    # Ashlar masonry blocks with slight per-stone hue/value variation (crisp PS1 64x64!)
     rows = 4
     rh = h // rows
     bw = 32
@@ -55,26 +55,41 @@ def make_cantera_rosa_tex(seed: int = 42, pale: bool = False) -> bpy.types.Image
             x1 = min(w, (c + 1) * bw + off)
             if x1 <= x0:
                 continue
-            tone = rng.uniform(-0.075, 0.065)
-            warm = rng.uniform(-0.025, 0.03)
-            img[y0:y1, x0:x1, 0] = np.clip(base[0] + tone + warm, 0.25, 0.96)
-            img[y0:y1, x0:x1, 1] = np.clip(base[1] + tone * 0.85, 0.20, 0.92)
-            img[y0:y1, x0:x1, 2] = np.clip(base[2] + tone * 0.78 - warm * 0.4, 0.18, 0.88)
+            tone = rng.uniform(-0.05, 0.045) if pale else rng.uniform(-0.07, 0.06)
+            warm = rng.uniform(-0.018, 0.022)
+            img[y0:y1, x0:x1, 0] = np.clip(base[0] + tone + warm, 0.30, 0.98)
+            img[y0:y1, x0:x1, 1] = np.clip(base[1] + tone * 0.9, 0.25, 0.96)
+            img[y0:y1, x0:x1, 2] = np.clip(base[2] + tone * 0.85 - warm * 0.3, 0.20, 0.92)
             if y0 + 1 < y1:
-                img[y0 + 1:min(y0 + 2, y1), x0:x1, :3] *= 1.07
+                img[y0 + 1:min(y0 + 2, y1), x0:x1, :3] *= 1.06
             if x0 > 0:
-                img[y0:y1, x0:min(x0 + 1, x1), :3] *= 0.66
-        img[y1 - 1:y1, :, :3] *= 0.64
+                img[y0:y1, x0:min(x0 + 1, x1), :3] *= 0.78 if pale else 0.68
+        img[y1 - 1:y1, :, :3] *= 0.76 if pale else 0.66
 
-    noise = rng.normal(0.0, 0.042, (h, w, 1)).astype(np.float32)
-    speck = (rng.random((h, w)) > 0.93).astype(np.float32)[:, :, None] * -0.14
-    img[:, :, :3] = np.clip(img[:, :, :3] + noise + speck, 0.12, 0.97)
+    noise = rng.normal(0.0, 0.032 if pale else 0.04, (h, w, 1)).astype(np.float32)
+    speck = (rng.random((h, w)) > 0.93).astype(np.float32)[:, :, None] * (-0.10 if pale else -0.14)
+    img[:, :, :3] = np.clip(img[:, :, :3] + noise + speck, 0.14, 0.98)
 
     yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
-    grime = np.clip((yy - 0.72) / 0.28, 0.0, 1.0) * 0.26
-    drip = np.clip((0.12 - yy) / 0.12, 0.0, 1.0) * 0.10
-    img[:, :, :3] = np.clip(img[:, :, :3] * (1.0 - grime - drip), 0.10, 0.96)
+    grime = np.clip((yy - 0.74) / 0.26, 0.0, 1.0) * (0.18 if pale else 0.24)
+    drip = np.clip((0.12 - yy) / 0.12, 0.0, 1.0) * 0.08
+    img[:, :, :3] = np.clip(img[:, :, :3] * (1.0 - grime - drip), 0.12, 0.98)
     return _make_image("Tex_CanteraPale" if pale else "Tex_CanteraRosa", img)
+
+
+def make_terracotta_wing_tex(seed: int = 123) -> bpy.types.Image:
+    """Vibrant Querétaro orange/terracotta lime-stucco matching alameda_04.png & alameda_06.png."""
+    w, h = 64, 64
+    rng = np.random.default_rng(seed)
+    base = np.array([0.86, 0.34, 0.14], dtype=np.float32)
+    img = np.ones((h, w, 4), dtype=np.float32)
+    img[:, :, :3] = base
+    noise = rng.normal(0.0, 0.038, (h, w, 1)).astype(np.float32)
+    img[:, :, :3] = np.clip(img[:, :, :3] + noise, 0.12, 0.98)
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
+    grime = np.clip((yy - 0.76) / 0.24, 0.0, 1.0) * 0.24
+    img[:, :, :3] = np.clip(img[:, :, :3] * (1.0 - grime), 0.10, 0.98)
+    return _make_image("Tex_TerracottaOrange", img)
 
 
 def make_wrought_iron_tex() -> bpy.types.Image:
@@ -293,25 +308,58 @@ def add_copon_urn(bm: bmesh.types.BMesh, cx, cy, z_base, scale=1.0):
     add_cyl(bm, cx, cy, z_base + 1.09 * scale, 0.18 * scale, 0.04 * scale, 0.20 * scale, segs=4)
 
 
-def add_volute(bm: bmesh.types.BMesh, cx, cy, z_bot, side: int, width=1.9, height=1.55, depth=0.72):
-    """Stepped scrolled Baroque volute curve flanking the upper pediment crest."""
-    steps = 5
-    for i in range(steps):
-        t = i / steps
-        sw = width * (1.0 - t * 0.72)
-        sh = height / steps + 0.05
-        sx = cx + side * (sw * 0.5 - width * 0.5)
-        sz = z_bot + (i + 0.5) * (height / steps)
-        add_box(bm, sx, cy, sz, sw, depth, sh)
-    # Tight outer curl cap
+def add_baroque_white_scroll(bm: bmesh.types.BMesh, x_inner, x_outer, z_high, z_low, y=0.0,
+                             depth=1.26, segs=6, bm_fill=None, z_base=None):
+    """Crisp white sweeping S-scroll volute with solid terracotta spandrel fill (matching alameda_04.png!)."""
+    half_d = depth * 0.5
+    thick = 0.28
+    pts = []
+    for i in range(segs + 1):
+        t = i / segs
+        x = x_inner + (x_outer - x_inner) * t
+        z = z_low + (z_high - z_low) * (0.5 + 0.5 * math.cos(t * math.pi)) + math.sin(t * math.pi) * 0.24
+        pts.append((x, z))
+    for i in range(segs):
+        x0, z0 = pts[i]
+        x1, z1 = pts[i + 1]
+        dx, dz = x1 - x0, z1 - z0
+        ln = math.hypot(dx, dz) or 1.0
+        # Pad slightly along segment direction so miter joints close cleanly with zero V-notch
+        tx, tz = dx / ln * 0.04, dz / ln * 0.04
+        nx, nz = -dz / ln * thick, dx / ln * thick
+        if nz < 0:
+            nx, nz = -nx, -nz
+        a0 = Vector((x0 - tx, y - half_d, z0 - tz))
+        a1 = Vector((x1 + tx, y - half_d, z1 + tz))
+        b1 = Vector((x1 + tx + nx, y - half_d, z1 + tz + nz))
+        b0 = Vector((x0 - tx + nx, y - half_d, z0 - tz + nz))
+        off = Vector((0, depth, 0))
+        vs = [bm.verts.new(v) for v in (a0, a1, b1, b0, a0 + off, a1 + off, b1 + off, b0 + off)]
+        for idx in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (3, 7, 6, 2), (0, 4, 7, 3), (1, 2, 6, 5)]:
+            bm.faces.new([vs[k] for k in idx])
+
+        # Solid spandrel fill directly beneath the white curve (eliminates open flying-buttress gap!)
+        if bm_fill is not None and z_base is not None:
+            fd = depth * 0.88
+            fh = fd * 0.5
+            fa0 = Vector((x0, y - fh, z_base))
+            fa1 = Vector((x1, y - fh, z_base))
+            fb1 = Vector((x1, y - fh, z1 + 0.06))
+            fb0 = Vector((x0, y - fh, z0 + 0.06))
+            foff = Vector((0, fd, 0))
+            fvs = [bm_fill.verts.new(v) for v in (fa0, fa1, fb1, fb0, fa0 + foff, fa1 + foff, fb1 + foff, fb0 + foff)]
+            for idx in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (3, 7, 6, 2), (0, 4, 7, 3), (1, 2, 6, 5)]:
+                bm_fill.faces.new([fvs[k] for k in idx])
+
+    # Bold white circular spiral curl boss at the lower outer shoulder (classic Alameda silhouette!)
     add_cyl(
         bm,
-        cx + side * (width * 0.06),
-        cy,
-        z_bot + 0.30,
-        0.30,
-        0.30,
-        depth + 0.08,
+        x_outer,
+        y,
+        z_low + 0.28,
+        0.48,
+        0.48,
+        depth + 0.14,
         segs=8,
         rot_mat=Matrix.Rotation(math.pi * 0.5, 4, 'X'),
     )
@@ -415,12 +463,14 @@ def build_scene():
 
     tex_pink = make_cantera_rosa_tex(seed=42, pale=False)
     tex_pale = make_cantera_rosa_tex(seed=89, pale=True)
+    tex_orange = make_terracotta_wing_tex(seed=123)
     tex_iron = make_wrought_iron_tex()
     tex_plaque = make_plaque_tex()
     tex_banner = make_banner_tex()
 
     mat_pink = make_tex_mat("Mat_CanteraRosa", tex_pink, roughness=0.88)
-    mat_pale = make_tex_mat("Mat_CanteraPale", tex_pale, roughness=0.84)
+    mat_pale = make_tex_mat("Mat_CanteraPale", tex_pale, roughness=0.82)
+    mat_orange = make_tex_mat("Mat_TerracottaOrange", tex_orange, roughness=0.86)
     mat_iron = make_tex_mat("Mat_WroughtIron", tex_iron, roughness=0.46, metallic=0.72)
     mat_brass = make_solid_mat("Mat_ColonialBrass", (0.76, 0.60, 0.28), roughness=0.36, metallic=0.82)
     mat_lamp = make_solid_mat(
@@ -436,25 +486,36 @@ def build_scene():
 
     bm_pink = bmesh.new()
     bm_pale = bmesh.new()
+    bm_orange = bmesh.new()
     bm_iron = bmesh.new()
     bm_brass = bmesh.new()
     bm_lamp = bmesh.new()
 
-    # 1. Monumental Central Triumphal Arch Portal (opening: x = -2.9..+2.9, arch springline z = 3.85, crown = 6.75)
+    # 1. Monumental Central Triumphal Arch Portal in BRIGHT PALE CREAM CANTERA (pops against orange wings!)
     for sx in (-1, 1):
-        add_colonial_pier(bm_pink, bm_pale, sx * 3.78, 0.0, 1.56, 1.78, top_z=6.20, skirt_z=-0.80)
-        # Flanking pedestrian portal piers at x = ±8.25m
-        add_colonial_pier(bm_pink, bm_pale, sx * 8.25, 0.0, 1.18, 1.32, top_z=4.55, skirt_z=-0.80)
+        add_colonial_pier(bm_pale, bm_pale, sx * 3.78, 0.0, 1.56, 1.78, top_z=6.20, skirt_z=-0.80)
+        # Flanking pedestrian portal piers at x = ±8.25m in bright terracotta-orange with pale stone trims
+        add_colonial_pier(bm_orange, bm_pale, sx * 8.25, 0.0, 1.18, 1.32, top_z=4.55, skirt_z=-0.80)
         add_copon_urn(bm_pale, sx * 8.25, 0.0, 4.98, scale=1.05)
 
-        # Outer corner fence pilasters matching real street photo (1.41.01 p.m..png)
-        add_colonial_pier(bm_pink, bm_pale, sx * 13.05, 0.0, 1.06, 1.16, top_z=3.05, skirt_z=-0.80)
+        # Outer corner fence pilasters matching real street photo (1.41.01 p.m..png & alameda_04.png)
+        add_colonial_pier(bm_orange, bm_pale, sx * 13.05, 0.0, 1.06, 1.16, top_z=3.05, skirt_z=-0.80)
         add_copon_urn(bm_pale, sx * 13.05, 0.0, 3.48, scale=0.82)
 
-    # Side pedestrian arch lintels spanning x = ±4.56..±7.66
-        add_box(bm_pink, sx * 6.08, 0.0, 4.25, 3.25, 1.16, 0.88)
-        add_box(bm_pale, sx * 6.08, 0.0, 4.78, 3.45, 1.36, 0.24)
-        # Side arched voussoirs seated flush against pier imposts (zero floating arch ends!)
+        # Bright ORANGE/TERRACOTTA flanking wing walls spanning x = ±4.56..±7.66 (exact from alameda_04.png & alameda_06.png!)
+        add_box(bm_orange, sx * 6.08, 0.0, 4.25, 3.25, 1.16, 1.25)
+        add_box(bm_pale, sx * 6.08, 0.0, 4.96, 3.45, 1.36, 0.24)
+        # White-framed rectangular accent inset beside the orange side wing (alameda_04.png right!)
+        add_box(bm_pale, sx * 8.25, 0.70, 2.75, 0.72, 0.08, 0.92)
+        add_box(bm_orange, sx * 8.25, 0.73, 2.75, 0.50, 0.06, 0.68)
+
+        # Iconic sweeping WHITE Baroque curved scrollwork volute with solid orange spandrel fill!
+        add_baroque_white_scroll(
+            bm_pale, sx * 4.55, sx * 7.82, z_high=6.30, z_low=4.95, y=0.0,
+            depth=1.28, segs=5, bm_fill=bm_orange, z_base=4.92
+        )
+
+        # Side arched voussoirs in crisp white/cream seated flush against pier imposts
         add_arch_voussoirs(bm_pale, sx * 6.08, 0.0, 2.65, 1.24, 1.60, 1.24, segs=6)
         for imx in (sx * 4.76, sx * 7.42):
             add_box(bm_pale, imx, 0.0, 2.62, 0.42, 1.28, 0.26)
@@ -474,23 +535,22 @@ def build_scene():
         # Flanking colonial street lamps on the front apron (+Y in Blender -> -Z in glTF)
         add_colonial_lamp(bm_iron, bm_lamp, sx * 5.05, 1.72, skirt_z=-0.45)
 
-    # Central semicircular stone arch spanning between inner piers (x = -2.98..+2.98)
+    # Central semicircular stone arch spanning between inner piers (bright pale cream cantera)
     add_arch_voussoirs(bm_pale, 0.0, 0.0, 3.45, 2.86, 3.42, 1.72, segs=10)
     # Carved keystone block crowning the arch (sits cleanly BELOW the plaque!)
     add_box(bm_pale, 0.0, 0.0, 6.46, 0.68, 1.88, 0.56)
 
-    # Main classical entablature & projecting cornice spanning entire central portal
-    add_box(bm_pink, 0.0, 0.0, 7.22, 9.55, 1.82, 1.32)
+    # Main classical entablature & projecting cornice in bright cream cantera
+    add_box(bm_pale, 0.0, 0.0, 7.22, 9.55, 1.82, 1.32)
     add_box(bm_pale, 0.0, 0.0, 7.98, 10.45, 2.24, 0.34)
-    add_box(bm_pink, 0.0, 0.0, 8.28, 9.85, 1.92, 0.28)
+    add_box(bm_pale, 0.0, 0.0, 8.28, 9.85, 1.92, 0.28)
 
-    # Ornate colonial central crest (Baroque remate) + flanking scrolled volutes + top urn finial
-    add_box(bm_pink, 0.0, 0.0, 8.95, 4.40, 1.05, 1.15)
+    # Ornate colonial central crest (Baroque remate) + crisp white upper volutes + top urn finial
+    add_box(bm_pale, 0.0, 0.0, 8.95, 4.40, 1.05, 1.15)
     add_arch_voussoirs(bm_pale, 0.0, 0.0, 9.05, 0.90, 2.05, 1.18, segs=8)
-    add_volute(bm_pale, -3.12, 0.0, 8.38, side=-1, width=1.95, height=1.35, depth=0.78)
-    add_volute(bm_pale, 3.12, 0.0, 8.38, side=1, width=1.95, height=1.35, depth=0.78)
+    add_baroque_white_scroll(bm_pale, -1.95, -4.15, z_high=9.60, z_low=8.32, y=0.0, depth=0.82, segs=4, bm_fill=bm_pale, z_base=8.28)
+    add_baroque_white_scroll(bm_pale, 1.95, 4.15, z_high=9.60, z_low=8.32, y=0.0, depth=0.82, segs=4, bm_fill=bm_pale, z_base=8.28)
     add_copon_urn(bm_pale, 0.0, 0.0, 11.02, scale=1.18)
-    # Tiny side finial urns atop the main entablature corners
     for sx in (-1, 1):
         add_copon_urn(bm_pale, sx * 4.35, 0.0, 8.15, scale=0.88)
 
@@ -523,9 +583,10 @@ def build_scene():
     for sx in (-1, 1):
         add_box(bm_brass, sx * 3.78, 1.03, 5.20, 1.04, 0.08, 0.08)
 
-    # Finalize batched masonry, iron, brass & glowing lamp meshes
+    # Finalize batched masonry, terracotta orange wings, iron, brass & glowing lamp meshes
     finalize_bm("Alameda_CanteraRosa", bm_pink, mat_pink, uv_scale=0.30)
     finalize_bm("Alameda_CanteraPale", bm_pale, mat_pale, uv_scale=0.34)
+    finalize_bm("Alameda_TerracottaWings", bm_orange, mat_orange, uv_scale=0.26)
     finalize_bm("Alameda_WroughtIron", bm_iron, mat_iron, uv_scale=0.85)
     finalize_bm("Alameda_Brass", bm_brass, mat_brass, uv_scale=1.0)
     finalize_bm("Alameda_LampGlobes", bm_lamp, mat_lamp, uv_scale=1.0)

@@ -178,46 +178,119 @@ def build_textures(tex_dir: Path) -> dict[str, Path]:
     write_png_rgba(p_em, cw_em)
     paths["curtain_em"] = p_em
 
-    # 2. Central Péndulo de Foucault hemispherical dome mural (ref 1.47.02: silver crown + sweeping mural frieze!)
+    # 2. Central Péndulo de Foucault dome mural (256x128: brushed silver dome + teal lagoon + PS1 portrait + clouds!)
     dw, dh = 256, 128
     dm = np.zeros((dh, dw, 4), dtype=np.uint8)
-    dm[:, :, :3] = (204, 208, 214)
+    dm[:, :, :3] = (196, 194, 188)  # warm brushed pale concrete-silver dome
     dm[:, :, 3] = 255
-    for x in range(dw):
-        ang = (x / dw) * math.pi * 2.0
-        # Sweeping horizon ribbon arcs across the lower-mid hemisphere
-        y_top = 42 + int(10 * math.sin(ang * 2.0 + 0.4) + 5 * math.cos(ang * 3.0))
-        y_mid = 76 + int(8 * math.cos(ang * 2.0 - 0.3))
-        y_bot = 108
-        for y in range(dh):
-            if y < y_top:
-                # Upper ribbed brushed silver-aluminum shell
-                sh = int(10 * math.sin(y * 0.14))
-                dm[y, x, :3] = (np.clip(200 + sh, 0, 255), np.clip(205 + sh, 0, 255), np.clip(212 + sh, 0, 255))
-            elif y < y_mid:
-                # Stylized dark slate/cobalt/ochre mural band
-                wave = math.sin(ang * 4.0 + y * 0.08)
-                if wave > 0.35:
-                    dm[y, x, :3] = (54, 82, 118)
-                elif wave < -0.40:
-                    dm[y, x, :3] = (182, 134, 78)
-                else:
-                    dm[y, x, :3] = (74, 86, 98)
-            elif y < y_bot:
-                # Lower warm terracotta/sage mosaic skirt band
-                dm[y, x, :3] = (144, 108, 92) if (x // 16) % 2 == 0 else (84, 104, 96)
-            else:
-                dm[y, x, :3] = (164, 158, 150)
-    # Crisp dark aluminum ring & meridian seam ribs
-    for y in (0, 20, 42, 74, 106, 126):
-        dm[y : y + 2, :, :3] = (108, 112, 118)
-    for x in range(0, dw, 16):
-        dm[:, x : x + 1, :3] = (dm[:, x : x + 1, :3].astype(np.int16) * 68 // 100).astype(np.uint8)
+    for y in range(dh):
+        t = y / dh
+        sh = int(12 * (1.0 - abs(t - 0.12) * 2.5))
+        dm[y, :, :3] = (
+            np.clip(192 + sh, 0, 255),
+            np.clip(190 + sh, 0, 255),
+            np.clip(186 + sh, 0, 255),
+        )
+    # Two wide arched mural panels centered on front (+Y -> u=0.25 -> x=64) & rear (-Y -> u=0.75 -> x=192)
+    for cx_m in (64, 192):
+        for y in range(28, 124):
+            t = (y - 28) / 96.0
+            for x in range(cx_m - 48, cx_m + 48):
+                u = (x - cx_m) / 48.0
+                if x < 0 or x >= dw:
+                    continue
+                if abs(u) > 0.88:
+                    dm[y, x, :3] = (158, 118, 96) if abs(u) < 0.94 else (74, 102, 116)
+                    continue
+                if t < 0.56:
+                    cloud = math.sin(u * 5.2 + t * 4.5) * 0.5 + math.cos(u * 3.1 - t * 6.0) * 0.5
+                    dm[y, x, :3] = (198, 212, 214) if cloud > 0.25 else (118, 162, 166)
+                m_h = 0.44 + 0.12 * math.sin(u * 3.8 + 0.5) - 0.08 * math.cos(u * 6.5)
+                if m_h < t < 0.72:
+                    dm[y, x, :3] = (28, 52, 62) if t < 0.60 else (38, 74, 82)
+                if t >= 0.72:
+                    rip = math.sin(y * 0.8 + u * 9.0)
+                    dm[y, x, :3] = (34, 108, 122) if rip > 0.2 else (20, 72, 86)
+                # Stylized PS1 portrait centered in panel
+                dx_h = (u - 0.02) / 0.15
+                dy_h = (t - 0.43) / 0.15
+                dx_hair = (u + 0.04) / 0.23
+                dy_hair = (t - 0.49) / 0.25
+                if dx_hair * dx_hair + dy_hair * dy_hair < 1.0 and t > 0.23:
+                    dm[y, x, :3] = (26, 26, 32)
+                if dx_h * dx_h + dy_h * dy_h < 0.86 and u > -0.09:
+                    dm[y, x, :3] = (214, 178, 152)
+                    if 0.37 < t < 0.42 and (-0.01 < u < 0.04 or 0.06 < u < 0.11):
+                        dm[y, x, :3] = (38, 30, 28)
+                dx_b = (u + 0.02) / 0.27
+                dy_b = (t - 0.75) / 0.22
+                if dx_b * dx_b + dy_b * dy_b < 1.0 and t > 0.57:
+                    dm[y, x, :3] = (26, 128, 134) if t > 0.64 else (204, 168, 142)
+                    if t > 0.70 and math.sin(u * 26.0) > 0.35:
+                        dm[y, x, :3] = (16, 94, 102)
+                if math.hypot((u + 0.20) / 0.07, (t - 0.50) / 0.09) < 1.0:
+                    dm[y, x, :3] = (46, 166, 152)
+    for y in (0, 26, 125):
+        dm[y : y + 2, :, :3] = (122, 120, 116)
+    for x in range(0, dw, 32):
+        dm[:, x : x + 1, :3] = (dm[:, x : x + 1, :3].astype(np.int16) * 78 // 100).astype(np.uint8)
     noise = rng.integers(-6, 7, size=(dh, dw, 1))
     dm[:, :, :3] = np.clip(dm[:, :, :3].astype(np.int16) + noise, 0, 255).astype(np.uint8)
     p = tex_dir / "tex_dome_mural.png"
     write_png_rgba(p, dm)
     paths["dome"] = p
+
+    # 2b. Sculpted stone face / eye-relief texture for top oculus cylinder (64x64, gm_05.png!)
+    oc = np.full((64, 64, 4), (118, 108, 100, 255), dtype=np.uint8)
+    for fx in (16, 48):
+        # Stylized carved eye & brow relief wrapping the oculus drum
+        for y in range(14, 52):
+            for x in range(fx - 12, fx + 12):
+                if not (0 <= x < 64):
+                    continue
+                u = (x - fx) / 11.0
+                v = (y - 32) / 16.0
+                if abs(v + 0.55) < 0.14 and abs(u) < 0.9:
+                    oc[y, x, :3] = (72, 64, 58)
+                if u * u + v * v < 0.42:
+                    oc[y, x, :3] = (146, 134, 122)
+                if u * u + v * v < 0.16:
+                    oc[y, x, :3] = (48, 42, 38)
+                if abs(u * u + v * v - 0.50) < 0.10:
+                    oc[y, x, :3] = (68, 60, 54)
+    noise = rng.integers(-8, 9, size=(64, 64, 1))
+    oc[:, :, :3] = np.clip(oc[:, :, :3].astype(np.int16) + noise, 0, 255).astype(np.uint8)
+    p_oc = tex_dir / "tex_oculus_stone.png"
+    write_png_rgba(p_oc, oc)
+    paths["oculus"] = p_oc
+
+    # 2c. Lower circular drum colorful mural panels (256x64, gm_04.png!)
+    dr = np.full((64, 256, 4), (218, 214, 206, 255), dtype=np.uint8)
+    palette = [
+        (164, 108, 86),
+        (54, 118, 128),
+        (192, 148, 86),
+        (78, 98, 122),
+        (134, 92, 98),
+        (68, 136, 122),
+    ]
+    for i in range(8):
+        x0, x1 = i * 32 + 3, (i + 1) * 32 - 3
+        c_bg = palette[i % len(palette)]
+        dr[8:56, x0:x1, :3] = c_bg
+        # Stylized portrait silhouette inside each framed panel
+        cx = (x0 + x1) // 2
+        for y in range(12, 54):
+            for x in range(x0 + 2, x1 - 2):
+                if math.hypot((x - cx) / 6.0, (y - 26) / 8.0) < 1.0:
+                    dr[y, x, :3] = (212, 176, 146)
+                elif math.hypot((x - cx) / 9.5, (y - 46) / 11.0) < 1.0 and y > 34:
+                    dr[y, x, :3] = (42, 64, 78) if i % 2 == 0 else (126, 62, 52)
+    noise = rng.integers(-7, 8, size=(64, 256, 1))
+    dr[:, :, :3] = np.clip(dr[:, :, :3].astype(np.int16) + noise, 0, 255).astype(np.uint8)
+    p_dr = tex_dir / "tex_drum_murals.png"
+    write_png_rgba(p_dr, dr)
+    paths["drum_murals"] = p_dr
 
     # 3. Architectural concrete texture with formwork seams & base grime (128x128)
     s = 128
@@ -466,7 +539,13 @@ def build_gomez_morin(tex_dir: Path) -> None:
         emissive_path=paths["curtain_em"],
         emissive_strength=1.35,
     )
-    mat_dome = make_textured_mat("Mat_GmDomeMural", paths["dome"], roughness=0.45, metallic=0.25)
+    mat_dome = make_textured_mat("Mat_GmDomeMural", paths["dome"], roughness=0.42, metallic=0.22)
+    mat_oculus = make_textured_mat("Mat_GmOculusStone", paths["oculus"], roughness=0.78, metallic=0.05)
+    mat_drum_murals = make_textured_mat("Mat_GmDrumMurals", paths["drum_murals"], roughness=0.82, metallic=0.03)
+    mat_magenta = make_solid_mat("Mat_GmMagentaCube", (0.82, 0.08, 0.42, 1.0), roughness=0.58, metallic=0.06)
+    mat_porthole = make_solid_mat("Mat_GmPorthole", (0.06, 0.07, 0.09, 1.0), roughness=0.18, metallic=0.55)
+    mat_hvac = make_solid_mat("Mat_GmHvacWhite", (0.88, 0.87, 0.84, 1.0), roughness=0.72, metallic=0.12)
+    mat_skylight = make_solid_mat("Mat_GmSkylightGlass", (0.16, 0.24, 0.30, 1.0), roughness=0.18, metallic=0.52)
     mat_concrete = make_textured_mat("Mat_GmConcrete", paths["concrete"], roughness=0.88, metallic=0.04)
     mat_plaza = make_textured_mat("Mat_GmPlaza", paths["plaza"], roughness=0.86, metallic=0.02)
     mat_cantera = make_textured_mat("Mat_GmCanteraCol", paths["cantera_col"], roughness=0.82, metallic=0.02)
@@ -568,31 +647,54 @@ def build_gomez_morin(tex_dir: Path) -> None:
     link_obj("GM_ConcreteDetails", bm_conc, mat_concrete)
     link_obj("GM_SteelFrame", bm_steel, mat_steel)
 
-    # 4. Central Péndulo de Foucault hemispherical mural dome + drum + top cupola lantern (ref 1.47.02!)
+    # 4. Central Péndulo de Foucault hemispherical mural dome + white mural drum + portholes + HVAC (gm_04/gm_05!)
+    # Explicit cylinder ring UVs so zero wrap-seam smear appears on the lower colorful mural drum
     bm_dome_drum = bmesh.new()
-    bmesh.ops.create_cone(
-        bm_dome_drum,
-        cap_ends=True,
-        cap_tris=False,
-        segments=20,
-        radius1=13.2,
-        radius2=12.9,
-        depth=2.4,
-        matrix=Matrix.Translation((0.0, -6.0, 13.7)),
-    )
+    dr_segs = 20
+    dr_bot = [bm_dome_drum.verts.new((math.cos(i / dr_segs * 2 * math.pi) * 14.4, -6.0 + math.sin(i / dr_segs * 2 * math.pi) * 14.4, 12.3)) for i in range(dr_segs)]
+    dr_top = [bm_dome_drum.verts.new((math.cos(i / dr_segs * 2 * math.pi) * 14.2, -6.0 + math.sin(i / dr_segs * 2 * math.pi) * 14.2, 15.1)) for i in range(dr_segs)]
     uv_layer = bm_dome_drum.loops.layers.uv.verify()
-    for f in bm_dome_drum.faces:
-        for loop in f.loops:
-            co = loop.vert.co
-            ang = math.atan2(co.y + 6.0, co.x)
-            loop[uv_layer].uv = ((ang / (2 * math.pi)) + 0.5, (co.z - 12.5) / 2.4)
-    link_obj("GM_DomeDrum", bm_dome_drum, mat_concrete, smooth=True)
+    for i in range(dr_segs):
+        j = (i + 1) % dr_segs
+        f = bm_dome_drum.faces.new((dr_bot[i], dr_bot[j], dr_top[j], dr_top[i]))
+        u0, u1 = i / dr_segs, (i + 1) / dr_segs
+        f.loops[0][uv_layer].uv = (u0, 0.0)
+        f.loops[1][uv_layer].uv = (u1, 0.0)
+        f.loops[2][uv_layer].uv = (u1, 1.0)
+        f.loops[3][uv_layer].uv = (u0, 1.0)
+    bm_dome_drum.faces.new(dr_top)
+    link_obj("GM_DomeDrum", bm_dome_drum, mat_drum_murals, smooth=True)
 
-    # Hemisphere dome shell (20x8 segments -> crisp low-poly curve!)
+    # Ring of dark round porthole windows + white rooftop HVAC units along the circular drum rim (gm_04/gm_05!)
+    bm_ports = bmesh.new()
+    bm_hvac = bmesh.new()
+    for k in range(12):
+        th = (k / 12.0) * math.pi * 2.0
+        px = math.cos(th) * 12.95
+        py = -6.0 + math.sin(th) * 12.95
+        # Dark recessed porthole disc facing outward radially
+        rot_m = Matrix.Translation((px, py, 15.15)) @ Matrix.Rotation(th, 4, "Z") @ Matrix.Rotation(math.pi * 0.5, 4, "Y")
+        bmesh.ops.create_cone(
+            bm_ports, cap_ends=True, segments=10, radius1=0.82, radius2=0.82, depth=0.36, matrix=rot_m
+        )
+        # Alternating white rooftop HVAC box & curved duct shroud on outer drum terrace
+        if k % 2 == 0:
+            hx = math.cos(th + 0.24) * 13.75
+            hy = -6.0 + math.sin(th + 0.24) * 13.75
+            add_box(bm_hvac, (hx, hy, 15.35), (1.7, 1.35, 0.95), uv_scale=4.0, rot_z=th + 0.24)
+    # White circular terrace coping collar
+    bmesh.ops.create_cone(
+        bm_hvac, cap_ends=True, segments=20, radius1=14.6, radius2=14.6, depth=0.35,
+        matrix=Matrix.Translation((0.0, -6.0, 14.95)),
+    )
+    link_obj("GM_DrumPortholes", bm_ports, mat_porthole)
+    link_obj("GM_DrumHvac", bm_hvac, mat_hvac)
+
+    # Hemisphere dome shell (20x7 segments -> crisp low-poly curve!)
     bm_dome = bmesh.new()
     segs, rings = 20, 7
-    rad = 12.7
-    cz_base = 14.8
+    rad = 12.6
+    cz_base = 15.0
     ring_verts = []
     for r_i in range(rings + 1):
         phi = (r_i / rings) * (math.pi * 0.48)
@@ -613,24 +715,63 @@ def build_gomez_morin(tex_dir: Path) -> None:
                 ring_verts[r_i + 1][sn],
                 ring_verts[r_i + 1][s_i],
             ))
-            u0, u1 = s_i / segs, (s_i + 1) / segs
+            # Center primary mural portrait straight toward front-3/4 (+X, +Y -> glTF +X, -Z)
+            u0 = (s_i / segs) + 0.14
+            u1 = ((s_i + 1) / segs) + 0.14
             v0, v1 = r_i / rings, (r_i + 1) / rings
             f.loops[0][uv_l].uv = (u0, v0)
             f.loops[1][uv_l].uv = (u1, v0)
             f.loops[2][uv_l].uv = (u1, v1)
             f.loops[3][uv_l].uv = (u0, v1)
-    # Top oculus cylinder lantern cap (ref 1.47.02!)
-    bmesh.ops.create_cone(
-        bm_dome,
-        cap_ends=True,
-        cap_tris=False,
-        segments=12,
-        radius1=2.4,
-        radius2=2.2,
-        depth=2.4,
-        matrix=Matrix.Translation((0.0, -6.0, cz_base + rad * 0.72 + 0.6)),
-    )
     link_obj("GM_FoucaultDome", bm_dome, mat_dome, smooth=True)
+
+    # Top sculpted stone face/relief oculus cylinder (explicit clean UVs, gm_05.png!)
+    bm_oc = bmesh.new()
+    oc_segs = 12
+    oc_z0 = cz_base + rad * 0.72 - 0.6
+    oc_z1 = oc_z0 + 2.8
+    oc_bot = [bm_oc.verts.new((math.cos(i / oc_segs * 2 * math.pi) * 2.45, -6.0 + math.sin(i / oc_segs * 2 * math.pi) * 2.45, oc_z0)) for i in range(oc_segs)]
+    oc_top = [bm_oc.verts.new((math.cos(i / oc_segs * 2 * math.pi) * 2.30, -6.0 + math.sin(i / oc_segs * 2 * math.pi) * 2.30, oc_z1)) for i in range(oc_segs)]
+    uv_oc = bm_oc.loops.layers.uv.verify()
+    for i in range(oc_segs):
+        j = (i + 1) % oc_segs
+        f = bm_oc.faces.new((oc_bot[i], oc_bot[j], oc_top[j], oc_top[i]))
+        u0, u1 = i / oc_segs, (i + 1) / oc_segs
+        f.loops[0][uv_oc].uv = (u0, 0.0)
+        f.loops[1][uv_oc].uv = (u1, 0.0)
+        f.loops[2][uv_oc].uv = (u1, 1.0)
+        f.loops[3][uv_oc].uv = (u0, 1.0)
+    bm_oc.faces.new(oc_top)
+    link_obj("GM_OculusRelief", bm_oc, mat_oculus, smooth=True)
+
+    # Iconic hot-pink / magenta vertical corner cube on curved rear flank (gm_02.png, gm_05.png!)
+    bm_mag = bmesh.new()
+    add_box(bm_mag, (27.5, -26.5, 4.2), (8.2, 6.2, 10.6), uv_scale=8.0, rot_z=-0.22)
+    link_obj("GM_MagentaCube", bm_mag, mat_magenta)
+
+    # Sweeping curved dark-steel ribbed glass skylight roof wing beside the drum (gm_05.png lower right!)
+    bm_sky = bmesh.new()
+    bm_sky_rib = bmesh.new()
+    sky_segs = 8
+    for i in range(sky_segs):
+        t0 = i / sky_segs
+        t1 = (i + 1) / sky_segs
+        a0 = -0.35 + t0 * 0.85
+        a1 = -0.35 + t1 * 0.85
+        r_in, r_out = 15.2, 23.0
+        z_in, z_out = 13.45, 12.68
+        v0 = bm_sky.verts.new((math.cos(a0) * r_in, -6.0 + math.sin(a0) * r_in, z_in))
+        v1 = bm_sky.verts.new((math.cos(a1) * r_in, -6.0 + math.sin(a1) * r_in, z_in))
+        v2 = bm_sky.verts.new((math.cos(a1) * r_out, -6.0 + math.sin(a1) * r_out, z_out))
+        v3 = bm_sky.verts.new((math.cos(a0) * r_out, -6.0 + math.sin(a0) * r_out, z_out))
+        bm_sky.faces.new((v0, v1, v2, v3))
+        # Steel louver rib along each arc divider
+        mx = math.cos(a0) * (0.5 * (r_in + r_out))
+        my = -6.0 + math.sin(a0) * (0.5 * (r_in + r_out))
+        add_box(bm_sky_rib, (mx, my, 0.5 * (z_in + z_out) + 0.08), (r_out - r_in + 0.4, 0.28, 0.22), rot_z=a0)
+    mat_skylight.use_backface_culling = False
+    link_obj("GM_SkylightRoof", bm_sky, mat_skylight)
+    link_obj("GM_SkylightRibs", bm_sky_rib, mat_steel)
 
     # 5. Bold main entrance sign fascia facing Constituyentes (+Y -> glTF -Z)
     bm_sign = bmesh.new()
