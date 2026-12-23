@@ -656,6 +656,18 @@ function buildBuildingsMeshes(
     if (Math.hypot(cx - -204.1, cz - 706.6) < 28) continue
     if (Math.hypot(cx - data.landmarks.el_tanque[0], cz - data.landmarks.el_tanque[1]) < 34) continue
     if (Math.hypot(cx - -355.0, cz - 806.1) < 26) continue
+    // Exclude raw duplicate OSM boxes inside Distrito Alameda superblock (replaced by real Blender GLBs + annex)
+    {
+      const daCos = Math.cos(0.362)
+      const daSin = Math.sin(0.362)
+      const daDx = cx + 200
+      const daDz = cz - 750
+      const daU = daDx * daCos - daDz * daSin
+      const daV = daDx * daSin + daDz * daCos
+      const inDistritoAlameda = daU >= -172 && daU <= 125 && daV >= -25 && daV <= 198
+      const isMirabel = daU < -134 && daV < 34
+      if (inDistritoAlameda && !isMirabel) continue
+    }
     const [alx, alz] = worldToAlamedaLocal(cx, cz)
     if (Math.abs(alx) < ALAMEDA_FRAME.halfW - 4 && Math.abs(alz) < ALAMEDA_FRAME.halfD - 4) continue
 

@@ -437,12 +437,14 @@ async function init() {
   let timeOfDay: TimeOfDay = 'day'
   let phraseIdx = 0
 
-  // Orbit / drag camera state
+  // Orbit / free-roam aerial camera state
   let orbitYaw = vehicle.yaw + 0.42
   let orbitPitch = 0.48
   let orbitDist = 64
+  const freeCamTarget = new THREE.Vector3(vehicle.x, vehicleElev + 3.0, vehicle.z)
   let chaseLookOffset = 0
   let dragging = false
+  let panDragging = false
   let lastPointerX = 0
   let lastPointerY = 0
   // TEMP-DEBUG
@@ -456,6 +458,7 @@ async function init() {
       vehicleBqOffset = 0
       vehicleElev = terrain.sampleY(x, z)
       vehiclePitch = computeSlopePitch(x, z, yaw)
+      freeCamTarget.set(x, vehicleElev + 3.0, z)
       activeVehicle.root.position.set(x, vehicleElev, z)
       activeVehicle.root.rotation.set(vehiclePitch, yaw, 0)
     },
@@ -623,6 +626,15 @@ async function init() {
       camTarget.set(vehicle.x + fwdX * 6.5, 1.85 + vehicleElev, vehicle.z + fwdZ * 6.5)
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
+    } else if (cameraMode === 'front') {
+      const frontDist = activeVehicle.chaseDistBase * 0.88
+      const frontH = activeVehicle.chaseHeightBase * 0.72
+      const cx = vehicle.x + fwdX * frontDist
+      const cz = vehicle.z + fwdZ * frontDist
+      camPos.set(cx, clampTrenchCamY(cx, frontH + vehicleElev, cz), cz)
+      camTarget.set(vehicle.x, (activeVehicleId === 'qrobus' ? 1.75 : 1.15) + vehicleElev, vehicle.z)
+      camera.position.copy(camPos)
+      camera.lookAt(camTarget)
     } else if (cameraMode === 'hood') {
       camPos.set(
         vehicle.x + fwdX * activeVehicle.hoodCamForward - Math.cos(vehicle.yaw) * 0.25,
@@ -633,12 +645,11 @@ async function init() {
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
     } else if (cameraMode === 'orbit') {
-      camPos.set(
-        vehicle.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist,
-        Math.max(4, Math.sin(orbitPitch) * orbitDist) + vehicleElev,
-        vehicle.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist
-      )
-      camTarget.set(vehicle.x, 3.0 + vehicleElev, vehicle.z)
+      const cx = freeCamTarget.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist
+      const cz = freeCamTarget.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist
+      const minY = terrain.sampleY(cx, cz) + 4.5
+      camPos.set(cx, Math.max(minY, freeCamTarget.y + Math.sin(orbitPitch) * orbitDist), cz)
+      camTarget.copy(freeCamTarget)
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
     }
@@ -670,6 +681,7 @@ async function init() {
     vehicleBqOffset = 0
     vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
     vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
+    freeCamTarget.set(vehicle.x, vehicleElev + 3.0, vehicle.z)
     activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
     activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
     snapCameraToVehicle()
@@ -704,10 +716,12 @@ async function init() {
 
   const setCameraMode = (mode: CameraMode) => {
     cameraMode = mode
+    chaseLookOffset = 0
     if (mode === 'orbit') {
+      freeCamTarget.set(vehicle.x, vehicleElev + 3.0, vehicle.z)
       orbitYaw = vehicle.yaw + 0.45
       orbitPitch = 0.45
-      orbitDist = 52
+      orbitDist = 55
     }
     document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.cam === mode)
@@ -823,7 +837,7 @@ async function init() {
       const order: VehicleId[] = ['animo', 'march', 'qrobus']
       setVehicle(order[(order.indexOf(activeVehicleId) + 1) % order.length])
     } else if (code === 'KeyC' && !e.repeat) {
-      const order: CameraMode[] = ['chase', 'hood', 'orbit']
+      const order: CameraMode[] = ['chase', 'front', 'hood', 'orbit']
       setCameraMode(order[(order.indexOf(cameraMode) + 1) % order.length])
     } else if (code === 'KeyP' && !e.repeat) {
       applyRenderStyle(renderStyle === 'ps1' ? 'hd' : 'ps1')
@@ -860,9 +874,11 @@ async function init() {
     btn.addEventListener('pointerleave', up)
   })
 
-  // Pointer drag for camera look / aerial orbit
+  // Pointer drag for camera look / aerial orbit (right-drag pans freeCamTarget horizontally)
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault())
   canvas.addEventListener('pointerdown', (e) => {
     dragging = true
+    panDragging = e.button === 2
     lastPointerX = e.clientX
     lastPointerY = e.clientY
   })
@@ -873,20 +889,31 @@ async function init() {
     lastPointerX = e.clientX
     lastPointerY = e.clientY
     if (cameraMode === 'orbit') {
-      orbitYaw -= dx * 0.0065
-      orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, 0.14, 1.38)
-    } else if (cameraMode === 'chase') {
+      if (panDragging) {
+        const panScale = Math.max(0.08, orbitDist * 0.0022)
+        const camFwdX = -Math.sin(orbitYaw)
+        const camFwdZ = -Math.cos(orbitYaw)
+        const camRightX = Math.cos(orbitYaw)
+        const camRightZ = -Math.sin(orbitYaw)
+        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x - (camRightX * dx - camFwdX * dy) * panScale, -1480, 1780)
+        freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z - (camRightZ * dx - camFwdZ * dy) * panScale, -880, 960)
+      } else {
+        orbitYaw -= dx * 0.0065
+        orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, 0.14, 1.42)
+      }
+    } else if (cameraMode === 'chase' || cameraMode === 'front') {
       chaseLookOffset = THREE.MathUtils.clamp(chaseLookOffset - dx * 0.006, -1.6, 1.6)
     }
   })
   window.addEventListener('pointerup', () => {
     dragging = false
+    panDragging = false
   })
   canvas.addEventListener(
     'wheel',
     (e) => {
       if (cameraMode === 'orbit') {
-        orbitDist = THREE.MathUtils.clamp(orbitDist + e.deltaY * 0.08, 14, 240)
+        orbitDist = THREE.MathUtils.clamp(orbitDist + e.deltaY * 0.12, 12, 420)
       }
     },
     { passive: true }
@@ -956,10 +983,38 @@ async function init() {
     prevTime = now
     const timeSec = now * 0.001
 
-    // Read controls (WASD or Arrow keys to drive, Shift for handbrake, Space for ¡ÁNIMO! horn)
-    const accelInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
-    const steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)
-    const handbrake = keys.has('ShiftLeft') || keys.has('ShiftRight')
+    // Read controls: in 'orbit' mode WASD/Arrows fly the free aerial camera while the vehicle stays parked
+    const inFreeAerial = cameraMode === 'orbit'
+    const panFwdInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
+    const panSideInput = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+    const boostInput = keys.has('ShiftLeft') || keys.has('ShiftRight')
+    const zoomInput = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0)
+
+    if (inFreeAerial) {
+      if (zoomInput !== 0) {
+        orbitDist = THREE.MathUtils.clamp(orbitDist + zoomInput * Math.max(45, orbitDist * 1.1) * dt, 12, 420)
+      }
+      if (panFwdInput !== 0 || panSideInput !== 0) {
+        const panSpeed = Math.max(38, orbitDist * 1.25) * (boostInput ? 2.4 : 1.0)
+        const camFwdX = -Math.sin(orbitYaw)
+        const camFwdZ = -Math.cos(orbitYaw)
+        const camRightX = Math.cos(orbitYaw)
+        const camRightZ = -Math.sin(orbitYaw)
+        let mvX = camFwdX * panFwdInput + camRightX * panSideInput
+        let mvZ = camFwdZ * panFwdInput + camRightZ * panSideInput
+        const mvLen = Math.hypot(mvX, mvZ) || 1
+        mvX /= mvLen
+        mvZ /= mvLen
+        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x + mvX * panSpeed * dt, -1480, 1780)
+        freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z + mvZ * panSpeed * dt, -880, 960)
+      }
+      const targetGroundY = terrain.sampleY(freeCamTarget.x, freeCamTarget.z) + 3.0
+      freeCamTarget.y = THREE.MathUtils.lerp(freeCamTarget.y, targetGroundY, Math.min(1, dt * 8.0))
+    }
+
+    const accelInput = inFreeAerial ? 0 : panFwdInput
+    const steerInput = inFreeAerial ? 0 : -panSideInput
+    const handbrake = !inFreeAerial && boostInput
 
     // Smooth steering
     const targetSteer = steerInput
@@ -1071,14 +1126,17 @@ async function init() {
 
     audio.updateEngine(Math.abs(vehicle.speed), accelInput !== 0, activeVehicleId, timeOfDay, dt)
 
-    // Keep shadow frustum & sky dome centered on truck for crisp shadows everywhere in Querétaro
-    skyDome.position.set(vehicle.x, vehicleElev, vehicle.z)
+    // Keep shadow frustum & sky dome centered on active camera focus (aerial target or player vehicle)
+    const camFocusX = inFreeAerial ? freeCamTarget.x : vehicle.x
+    const camFocusY = inFreeAerial ? freeCamTarget.y : vehicleElev
+    const camFocusZ = inFreeAerial ? freeCamTarget.z : vehicle.z
+    skyDome.position.set(camFocusX, camFocusY, camFocusZ)
     if (timeOfDay === 'day') sunOffset.set(110, 128, 125) // Warm SE sun directly illuminating Los Arcos & Centro facades!
     else if (timeOfDay === 'sunset') sunOffset.set(-185, 28, 72) // Low warm sun for long dramatic dusk shadows
     else sunOffset.set(-60, 110, -75)
 
-    sunLight.position.set(vehicle.x + sunOffset.x, vehicleElev + sunOffset.y, vehicle.z + sunOffset.z)
-    sunLight.target.position.set(vehicle.x, vehicleElev, vehicle.z)
+    sunLight.position.set(camFocusX + sunOffset.x, camFocusY + sunOffset.y, camFocusZ + sunOffset.z)
+    sunLight.target.position.set(camFocusX, camFocusY, camFocusZ)
     sunLight.target.updateMatrixWorld()
 
     // Gently re-center manual chase drag when driving
@@ -1113,6 +1171,18 @@ async function init() {
       camTarget.lerp(desiredTarget, Math.min(1, dt * 9.0))
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
+    } else if (cameraMode === 'front') {
+      const lookYaw = vehicle.yaw + chaseLookOffset
+      const frontDist = activeVehicle.chaseDistBase * 0.88 + Math.min(2.4, Math.abs(vehicle.speed) * 0.06)
+      const frontH = activeVehicle.chaseHeightBase * 0.72
+      const cx = vehicle.x - Math.sin(lookYaw) * frontDist
+      const cz = vehicle.z - Math.cos(lookYaw) * frontDist
+      desiredCam.set(cx, clampTrenchCamY(cx, frontH + vehicleElev, cz), cz)
+      desiredTarget.set(vehicle.x, (activeVehicleId === 'qrobus' ? 1.75 : 1.15) + vehicleElev, vehicle.z)
+      camPos.lerp(desiredCam, Math.min(1, dt * 7.5))
+      camTarget.lerp(desiredTarget, Math.min(1, dt * 10.0))
+      camera.position.copy(camPos)
+      camera.lookAt(camTarget)
     } else if (cameraMode === 'hood') {
       camera.position.set(
         vehicle.x + fwdX * activeVehicle.hoodCamForward - Math.cos(vehicle.yaw) * 0.25,
@@ -1122,13 +1192,12 @@ async function init() {
       camera.lookAt(vehicle.x + fwdX * 26, activeVehicle.hoodCamHeight - 0.35 + vehicleElev, vehicle.z + fwdZ * 26)
       camPos.copy(camera.position)
     } else {
-      // Free aerial orbit view around the truck
-      desiredCam.set(
-        vehicle.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist,
-        Math.max(4, Math.sin(orbitPitch) * orbitDist) + vehicleElev,
-        vehicle.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist
-      )
-      desiredTarget.set(vehicle.x, 3.0 + vehicleElev, vehicle.z)
+      // Free-roam city-wide aerial orbit camera centered on freeCamTarget
+      const cx = freeCamTarget.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist
+      const cz = freeCamTarget.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist
+      const minY = terrain.sampleY(cx, cz) + 4.5
+      desiredCam.set(cx, Math.max(minY, freeCamTarget.y + Math.sin(orbitPitch) * orbitDist), cz)
+      desiredTarget.copy(freeCamTarget)
       camPos.lerp(desiredCam, Math.min(1, dt * 8))
       camTarget.lerp(desiredTarget, Math.min(1, dt * 10))
       camera.position.copy(camPos)
@@ -1149,7 +1218,7 @@ async function init() {
     districtTimer += dt
     if (districtTimer > 0.25) {
       districtTimer = 0
-      locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
+      locationLabel.textContent = city.getNearestDistrict(camFocusX, camFocusZ)
     }
 
     if (renderStyle === 'ps1') {

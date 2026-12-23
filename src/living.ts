@@ -3,7 +3,6 @@ import type { CityData, TimeOfDay } from './types'
 import { bqLaneCenter, bqLoc, bqTrafficElevation, bqUnloc } from './arcosCrossing'
 import {
   applyPs1Filter,
-  getPs1GrassTexture,
   getPs1RoofTexture,
   getPs1SidewalkTexture,
   getPs1StuccoTexture
@@ -67,6 +66,12 @@ interface GomezMorinHandle {
   windowGlowMats: THREE.MeshStandardMaterial[]
   signMats: THREE.MeshStandardMaterial[]
   lampGlowMats: THREE.MeshStandardMaterial[]
+  domeLampMats: THREE.MeshStandardMaterial[]
+  domeWindowMats: THREE.MeshStandardMaterial[]
+  domeSignMats: THREE.MeshStandardMaterial[]
+  stadiumGlowMats: THREE.MeshStandardMaterial[]
+  stadiumLightMats: THREE.MeshStandardMaterial[]
+  annexGlowMats: THREE.MeshStandardMaterial[]
 }
 
 interface PedestrianAgent {
@@ -1038,269 +1043,166 @@ function buildAlamedaPerimeterAndGomezMorin(
     brt.add(stripe)
   }
 
-  // --- 2. CENTRO EDUCATIVO Y CULTURAL MANUEL GÓMEZ MORÍN + ESTADIO OLÍMPICO FLOODLIGHTS! ---
-  const gm = new THREE.Group()
-  const gmY = sampleY(-252, 770)
-  gm.position.set(-252, gmY, 770); gm.rotation.y = rotC
-
-  // Procedural fallback visible on frame 0 until ./models/gomez_morin.glb finishes loading
-  const gmFallback = new THREE.Group()
-  addSkirt(gmFallback, 82, 24, 0, -18, 2.0, stoneMat)
-  addSkirt(gmFallback, 62, 16, 0, 2, 2.0, darkSteel)
-  const gmPlaza = new THREE.Mesh(new THREE.BoxGeometry(82, 0.22, 24), stoneMat)
-  gmPlaza.position.set(0, 0.11, -18); gmPlaza.receiveShadow = true; gmFallback.add(gmPlaza)
-  for (let bx = -36; bx <= 36; bx += 4.5) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.85, 8), darkSteel); b.position.set(bx, 0.6, -29); gmFallback.add(b)
+  // --- 2. DISTRITO ALAMEDA REAL SUPERBLOCK (exact OSM frame: origin (-200,750), rotC=+0.362) ---
+  // Includes: Gómez Morín square donut GLB, standalone Péndulo dome GLB, Estadio Olímpico GLB,
+  // and Gonzalo Río Arronte warm-louver annex wing with portrait mural end wall.
+  const daUvToW = (u: number, v: number): [number, number] => [
+    -200 + u * cosC + v * sinC,
+    750 - u * sinC + v * cosC
+  ]
+  const daMaxGroundY = (u0: number, u1: number, v0: number, v1: number): number => {
+    let mx = -Infinity
+    for (let u = u0; u <= u1; u += 10) {
+      for (let v = v0; v <= v1; v += 10) {
+        const [wx, wz] = daUvToW(u, v)
+        const sy = sampleY(wx, wz)
+        if (sy > mx) mx = sy
+      }
+    }
+    return mx
   }
-  const gmGlass = new THREE.Mesh(new THREE.BoxGeometry(62, 11.0, 16), glassBlueMat)
-  gmGlass.position.set(0, 5.5, 2); gmGlass.castShadow = true; gmFallback.add(gmGlass)
-  for (let mx = -30; mx <= 30; mx += 7.5) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.45, 11.6, 16.5), darkSteel); m.position.set(mx, 5.8, 2); gmFallback.add(m)
-  }
-  const gmHeaderTex = makeSignTex(512, 96, (ctx, w, h) => {
-    ctx.fillStyle = '#21262c'; ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = '#f4f6f8'; ctx.font = '800 26px "Plus Jakarta Sans", sans-serif'; ctx.textAlign = 'center'; ctx.fillText('CENTRO CULTURAL MANUEL GÓMEZ MORÍN', w / 2, 58)
-  })
-  const gmSign = new THREE.Mesh(new THREE.BoxGeometry(24, 1.9, 0.4), new THREE.MeshStandardMaterial({ map: gmHeaderTex }))
-  gmSign.position.set(0, 11.8, -6.2); gmFallback.add(gmSign)
-
-  // Tall white column statue + angled bronze wedge monument on Gómez Morín corner plaza (sheet_01!)
-  const wedgeShape = new THREE.Shape()
-  wedgeShape.moveTo(-6, 0); wedgeShape.lineTo(6, 0); wedgeShape.lineTo(5.5, 2.2); wedgeShape.lineTo(-6, 7.6); wedgeShape.closePath()
-  const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, { depth: 1.8, bevelEnabled: true, bevelThickness: 0.15, bevelSize: 0.1 })
-  wedgeGeo.translate(0, 0, -0.9)
-  const wedge = new THREE.Mesh(wedgeGeo, cortenBronzeMat)
-  wedge.position.set(22, 0.22, -21); wedge.rotation.y = 0.25; wedge.castShadow = true; gmFallback.add(wedge)
-
-  const colStat = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.0, 9.5, 10), stoneMat)
-  colStat.position.set(-22, 4.9, -20); colStat.castShadow = true; gmFallback.add(colStat)
-  const colFig = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.2, 8), cortenBronzeMat)
-  colFig.position.set(-22, 10.6, -20); gmFallback.add(colFig)
-  gm.add(gmFallback)
 
   const gmHandle: GomezMorinHandle = {
-    group: gm,
+    group,
     windowGlowMats: [],
     signMats: [],
-    lampGlowMats: []
+    lampGlowMats: [],
+    domeLampMats: [],
+    domeWindowMats: [],
+    domeSignMats: [],
+    stadiumGlowMats: [],
+    stadiumLightMats: [],
+    annexGlowMats: []
   }
+
+  // 2a. Gómez Morín square glass donut pavilion + hollow pink portal + velarias (uv = 62, 28)
+  const [gmWx, gmWz] = daUvToW(62, 28)
+  const gmY = daMaxGroundY(18.6, 106.2, -13.0, 69.0) + 0.12
+  const gm = new THREE.Group()
+  gm.position.set(gmWx, gmY, gmWz)
+  gm.rotation.y = rotC
+  group.add(gm)
   loadPs1Glb('./models/gomez_morin.glb', { cloneMaterials: false })
     .then((loaded) => {
-      gmFallback.visible = false
       gm.add(loaded.scene)
       gmHandle.windowGlowMats = loaded.findMaterials((n) => n.startsWith('Mat_GmWindowGlow'))
       gmHandle.signMats = loaded.findMaterials((n) => n.startsWith('Mat_GmSign'))
       gmHandle.lampGlowMats = loaded.findMaterials((n) => n.startsWith('Mat_GmLampGlow'))
     })
     .catch((err) => {
-      console.warn('[living] Failed to load ./models/gomez_morin.glb, keeping fallback:', err)
+      console.warn('[living] Failed to load ./models/gomez_morin.glb:', err)
     })
 
-  // Estadio Olímpico tall stadium floodlight towers rising behind Gómez Morín (sheet_05!)
-  for (const [fx, fz] of [[-52, 85], [32, 92], [-45, 145], [38, 150]]) {
-    const mwx = -252 + fx * cosC + fz * sinC
-    const mwz = 770 - fx * sinC + fz * cosC
-    const mdy = sampleY(mwx, mwz) - gmY
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.55, 34, 8), darkSteel)
-    mast.position.set(fx, 17 + mdy, fz); gm.add(mast)
-    const bank = new THREE.Mesh(
-      new THREE.BoxGeometry(5.2, 2.4, 0.9),
-      new THREE.MeshStandardMaterial({ color: 0xeef4fa, emissive: 0xfff5d6, emissiveIntensity: 0.45 })
-    )
-    bank.position.set(fx, 34.5 + mdy, fz); gm.add(bank)
-  }
+  // 2b. Standalone Péndulo de Foucault dome + sculpture + DISTRITO ALAMEDA monolith (uv = -8, 96)
+  const [domeWx, domeWz] = daUvToW(-8, 96)
+  const domeY = daMaxGroundY(-27.5, 11.5, 64.0, 113.6) + 0.12
+  const domeGroup = new THREE.Group()
+  domeGroup.position.set(domeWx, domeY, domeWz)
+  domeGroup.rotation.y = rotC
+  group.add(domeGroup)
+  loadPs1Glb('./models/pendulo_dome.glb', { cloneMaterials: false })
+    .then((loaded) => {
+      domeGroup.add(loaded.scene)
+      gmHandle.domeLampMats = loaded.findMaterials((n) => n.startsWith('Mat_DomeLampGlow'))
+      gmHandle.domeWindowMats = loaded.findMaterials((n) => n.startsWith('Mat_DomeWindowGlow'))
+      gmHandle.domeSignMats = loaded.findMaterials((n) => n.startsWith('Mat_DomeSign'))
+    })
+    .catch((err) => {
+      console.warn('[living] Failed to load ./models/pendulo_dome.glb:', err)
+    })
 
-  // --- 2b. ESTADIO OLÍMPICO DE QUERÉTARO (turquoise oval track, golden-olive turf, stepped grandstands — gm_04/05.png!) ---
-  const stCx = -7.0
-  const stCz = 118.0
-  let stMaxY = -Infinity
-  for (let ox = -44; ox <= 44; ox += 11) {
-    for (let oz = -30; oz <= 30; oz += 10) {
-      const fx = stCx + ox
-      const fz = stCz + oz
-      const sy = sampleY(-252 + fx * cosC + fz * sinC, 770 - fx * sinC + fz * cosC)
-      if (sy > stMaxY) stMaxY = sy
-    }
-  }
-  const estadio = new THREE.Group()
-  estadio.position.set(stCx, stMaxY + 0.08 - gmY, stCz)
-
-  const makeStadiumShape = (straightHalf: number, r: number): THREE.Shape => {
-    const s = new THREE.Shape()
-    s.absarc(straightHalf, 0, r, -Math.PI / 2, Math.PI / 2, false)
-    s.absarc(-straightHalf, 0, r, Math.PI / 2, Math.PI * 1.5, false)
-    s.closePath()
-    return s
-  }
-
-  // Buried concrete oval foundation skirt so stadium sits solid on gentle slope
-  const stApronShape = makeStadiumShape(19.0, 23.6)
-  const stApronGeo = new THREE.ExtrudeGeometry(stApronShape, { depth: 1.92, bevelEnabled: false, curveSegments: 20 })
-  stApronGeo.rotateX(Math.PI / 2) // extrudes downward -Y from y=0 to y=-1.92
-  const stApron = new THREE.Mesh(
-    stApronGeo,
-    new THREE.MeshStandardMaterial({ color: 0xb2b0a8, roughness: 0.92 })
-  )
-  stApron.position.y = 0.08
-  stApron.receiveShadow = true
-  stApron.userData.noPs1Snap = true
-  estadio.add(stApron)
-
-  // Electric turquoise-blue running track with crisp white PS1 lane stripes (gm_04.png / gm_05.png!)
-  const trackTex = makeSignTex(128, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#0d92ac'
-    ctx.fillRect(0, 0, w, h)
-    for (let y = 0; y < h; y += 2) {
-      for (let x = 0; x < w; x += 2) {
-        if ((x * 37 + y * 91) % 19 === 0) {
-          ctx.fillStyle = 'rgba(255,255,255,0.06)'
-          ctx.fillRect(x, y, 2, 2)
+  // 2c. Full wraparound Estadio Olímpico de Querétaro + 4 floodlight masts (uv = -110, 108)
+  const [stWx, stWz] = daUvToW(-110, 108)
+  const stY = daMaxGroundY(-158.1, -63.3, 34.1, 190.3) + 0.12
+  const estadioGroup = new THREE.Group()
+  estadioGroup.position.set(stWx, stY, stWz)
+  estadioGroup.rotation.y = rotC
+  group.add(estadioGroup)
+  loadPs1Glb('./models/estadio_olimpico.glb', { cloneMaterials: false })
+    .then((loaded) => {
+      estadioGroup.add(loaded.scene)
+      // Lift oval field slightly above the concrete base slab (0.08 -> 0.33m) so PS1 vertex snapping
+      // never causes radial stripes between Mat_StadiumField and Mat_StadiumWhite from aerial views
+      loaded.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh) return
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        if (mat && mat.name === 'Mat_StadiumField') {
+          mesh.position.y += 0.28
+          mat.polygonOffset = true
+          mat.polygonOffsetFactor = -4
+          mat.polygonOffsetUnits = -4
         }
-      }
-    }
-    ctx.fillStyle = 'rgba(244,250,252,0.75)'
-    for (const ly of [18, 42, 66, 90, 112]) ctx.fillRect(0, ly, w, 2)
-  })
-  trackTex.wrapS = THREE.RepeatWrapping
-  trackTex.wrapT = THREE.RepeatWrapping
-  trackTex.repeat.set(0.08, 0.08)
-
-  const trackShape = makeStadiumShape(19.0, 22.0)
-  const trackHole = new THREE.Path()
-  trackHole.absarc(19.0, 0, 16.4, -Math.PI / 2, Math.PI / 2, false)
-  trackHole.absarc(-19.0, 0, 16.4, Math.PI / 2, Math.PI * 1.5, false)
-  trackHole.closePath()
-  trackShape.holes.push(trackHole)
-  const trackGeo = new THREE.ShapeGeometry(trackShape, 24)
-  trackGeo.rotateX(-Math.PI / 2)
-  const trackMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: trackTex,
-    roughness: 0.78,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2
-  })
-  const trackMesh = new THREE.Mesh(trackGeo, trackMat)
-  trackMesh.position.y = 0.14
-  trackMesh.receiveShadow = true
-  trackMesh.userData.noPs1Snap = true
-  estadio.add(trackMesh)
-
-  // Crisp white oval lane rings directly on track surface
-  const stLineMat = new THREE.MeshBasicMaterial({
-    color: 0xf4f8fa,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4
-  })
-  for (const rLane of [16.5, 18.2, 20.0, 21.85]) {
-    const laneOuter = makeStadiumShape(19.0, rLane + 0.16)
-    const laneInner = new THREE.Path()
-    laneInner.absarc(19.0, 0, rLane, -Math.PI / 2, Math.PI / 2, false)
-    laneInner.absarc(-19.0, 0, rLane, Math.PI / 2, Math.PI * 1.5, false)
-    laneInner.closePath()
-    laneOuter.holes.push(laneInner)
-    const laneGeo = new THREE.ShapeGeometry(laneOuter, 24)
-    laneGeo.rotateX(-Math.PI / 2)
-    const laneMesh = new THREE.Mesh(laneGeo, stLineMat)
-    laneMesh.position.y = 0.155
-    laneMesh.userData.noPs1Snap = true
-    estadio.add(laneMesh)
-  }
-
-  // Warm golden-olive inner grass pitch (gm_05.png!) — ShapeGeometry UVs are in meters
-  const pitchGrassTex = getPs1GrassTexture().clone()
-  pitchGrassTex.repeat.set(0.14, 0.14)
-  pitchGrassTex.needsUpdate = true
-  const turfGeo = new THREE.ShapeGeometry(makeStadiumShape(19.0, 16.4), 24)
-  turfGeo.rotateX(-Math.PI / 2)
-  const turfMesh = new THREE.Mesh(
-    turfGeo,
-    new THREE.MeshStandardMaterial({
-      color: 0xd8cb6e,
-      map: pitchGrassTex,
-      roughness: 0.94,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1
+      })
+      gmHandle.stadiumGlowMats = loaded.findMaterials((n) => n.startsWith('Mat_StadiumGlow'))
+      gmHandle.stadiumLightMats = loaded.findMaterials((n) => n.startsWith('Mat_StadiumLights'))
     })
+    .catch((err) => {
+      console.warn('[living] Failed to load ./models/estadio_olimpico.glb:', err)
+    })
+
+  // 2d. Gonzalo Río Arronte annex wing (drone ref 2.42.52 / 2.59.43): warm vertical louvers + portrait mural end wall
+  const [anWx, anWz] = daUvToW(72, 148)
+  const anY = daMaxGroundY(30, 114, 136, 160) + 0.10
+  const annex = new THREE.Group()
+  annex.position.set(anWx, anY, anWz)
+  annex.rotation.y = rotC
+  const annexW = 84, annexH = 11.4, annexD = 24
+  const annexConcrete = new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), color: 0xe6dccb, roughness: 0.86 })
+  const annexRoofMat = new THREE.MeshStandardMaterial({ map: getPs1RoofTexture(), color: 0x5c5350, roughness: 0.92 })
+  const annexGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xffe4ad,
+    emissive: 0xffb84d,
+    emissiveIntensity: 0.75,
+    roughness: 0.35
+  })
+  gmHandle.annexGlowMats.push(annexGlowMat)
+  addSkirt(annex, annexW, annexD, 0, 0, 2.0, annexConcrete)
+  const annexBody = new THREE.Mesh(
+    new THREE.BoxGeometry(annexW, annexH, annexD),
+    [annexConcrete, annexConcrete, annexRoofMat, annexConcrete, annexConcrete, annexConcrete]
   )
-  turfMesh.position.y = 0.13
-  turfMesh.receiveShadow = true
-  turfMesh.userData.noPs1Snap = true
-  estadio.add(turfMesh)
-
-  // Soccer pitch white markings (38m × 24m) & tiny goals
-  const addLine = (w: number, d: number, x: number, z: number) => {
-    const lm = new THREE.Mesh(new THREE.PlaneGeometry(w, d), stLineMat)
-    lm.rotation.x = -Math.PI / 2
-    lm.position.set(x, 0.165, z)
-    lm.userData.noPs1Snap = true
-    estadio.add(lm)
-  }
-  addLine(38.0, 0.24, 0, -12.0)
-  addLine(38.0, 0.24, 0, 12.0)
-  addLine(0.24, 24.0, -19.0, 0)
-  addLine(0.24, 24.0, 19.0, 0)
-  addLine(0.24, 24.0, 0, 0)
-  const centerCircle = new THREE.Mesh(new THREE.RingGeometry(3.4, 3.64, 20), stLineMat)
-  centerCircle.rotation.x = -Math.PI / 2
-  centerCircle.position.set(0, 0.165, 0)
-  centerCircle.userData.noPs1Snap = true
-  estadio.add(centerCircle)
-  for (const gx of [-19.0, 19.0]) {
-    const sign = gx < 0 ? 1 : -1
-    addLine(6.2, 0.22, gx + sign * 3.1, -6.2)
-    addLine(6.2, 0.22, gx + sign * 3.1, 6.2)
-    addLine(0.22, 12.4, gx + sign * 6.2, 0)
-    // Crisp 3-bar white soccer goal frame (2 posts + crossbar)
-    const gxPos = gx - sign * 0.4
-    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 5.4), stLineMat)
-    crossbar.position.set(gxPos, 2.0, 0)
-    estadio.add(crossbar)
-    for (const pz of [-2.65, 2.65]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.0, 0.14), stLineMat)
-      post.position.set(gxPos, 1.05, pz)
-      estadio.add(post)
-    }
-  }
-
-  // Low blue-gray stepped concrete grandstands + slim dark steel roof canopy frame along N/S flanks
-  const standConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5f6e78, roughness: 0.88 })
-  const standSeatMat = new THREE.MeshStandardMaterial({ color: 0x32647e, roughness: 0.72 })
+  annexBody.position.y = annexH * 0.5
+  annexBody.castShadow = true
+  annexBody.receiveShadow = true
+  annex.add(annexBody)
+  // Glowing warm recessed louver glass strips along both long N/S facades
   for (const side of [-1, 1]) {
-    const sg = new THREE.Group()
-    sg.position.set(0, 0, side * 24.2)
-    // Buried -1.8 m foundation skirt
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(44, 1.85, 6.6), standConcreteMat)
-    skirt.position.set(0, -0.88, side * 2.8)
-    sg.add(skirt)
-    // 4 stepped concrete seating tiers
-    for (let t = 0; t < 4; t++) {
-      const h = 0.85 + t * 0.85
-      const step = new THREE.Mesh(new THREE.BoxGeometry(44, h, 1.55), t % 2 === 0 ? standSeatMat : standConcreteMat)
-      step.position.set(0, h * 0.5, side * (0.8 + t * 1.5))
-      step.castShadow = true
-      step.receiveShadow = true
-      sg.add(step)
+    const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(annexW - 1.6, annexH - 2.6, 0.28), annexGlowMat)
+    glowStrip.position.set(0, annexH * 0.46, side * (annexD * 0.5 + 0.04))
+    annex.add(glowStrip)
+    for (let fx = -annexW * 0.5 + 1.8; fx <= annexW * 0.5 - 1.8; fx += 3.0) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.45, annexH - 1.0, 0.85), annexConcrete)
+      fin.position.set(fx, annexH * 0.5, side * (annexD * 0.5 + 0.28))
+      fin.castShadow = true
+      annex.add(fin)
     }
-    // Slim dark steel roof canopy + rear columns
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(45, 0.24, 6.4), darkSteel)
-    canopy.position.set(0, 5.8, side * 3.1)
-    canopy.rotation.x = side * -0.1
-    canopy.castShadow = true
-    sg.add(canopy)
-    for (let px = -19; px <= 19; px += 9.5) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.28, 5.9, 0.28), darkSteel)
-      col.position.set(px, 2.95, side * 5.8)
-      sg.add(col)
-    }
-    estadio.add(sg)
   }
-
-  gm.add(estadio)
-  group.add(gm)
+  // Low rooftop HVAC utility boxes (2.42.52)
+  for (const [hx, hz, hw, hd] of [[-22, -4, 7, 5], [4, 3, 9, 6], [26, -3, 6, 5]]) {
+    const hvac = new THREE.Mesh(new THREE.BoxGeometry(hw, 1.8, hd), new THREE.MeshStandardMaterial({ color: 0xbcb8b0, roughness: 0.8 }))
+    hvac.position.set(hx, annexH + 0.9, hz)
+    annex.add(hvac)
+  }
+  // Colorful portrait mural on west end wall (-X, facing Péndulo dome plaza — 2.42.52!)
+  const annexMuralTex = makeSignTex(128, 96, (ctx, w, h) => {
+    ctx.fillStyle = '#382a54'; ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#e87a2e'; ctx.beginPath(); ctx.moveTo(w * 0.45, h); ctx.lineTo(w, h * 0.12); ctx.lineTo(w, h); ctx.closePath(); ctx.fill()
+    ctx.fillStyle = '#2098b0'; ctx.beginPath(); ctx.arc(w * 0.72, h * 0.65, 22, 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = '#f2c14e'; ctx.beginPath(); ctx.arc(w * 0.65, h * 0.3, 12, 0, Math.PI * 2); ctx.fill()
+    // Stylized dark-haired portrait facing the dome plaza
+    ctx.fillStyle = '#1b141a'; ctx.beginPath(); ctx.ellipse(w * 0.34, h * 0.5, 22, 34, 0, 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = '#c88c66'; ctx.beginPath(); ctx.ellipse(w * 0.35, h * 0.46, 13, 17, 0, 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = '#4a8c5c'; ctx.beginPath(); ctx.ellipse(w * 0.35, h * 0.86, 24, 18, 0, Math.PI, 0); ctx.fill()
+  })
+  const annexMural = new THREE.Mesh(
+    new THREE.PlaneGeometry(annexD - 1.4, annexH - 1.2),
+    new THREE.MeshStandardMaterial({ map: annexMuralTex, roughness: 0.78 })
+  )
+  annexMural.position.set(-annexW * 0.5 - 0.18, annexH * 0.5, 0)
+  annexMural.rotation.y = -Math.PI / 2
+  annex.add(annexMural)
+  group.add(annex)
 
   // --- 3. HOTEL MIRABEL (iconic white modernist hotel + bright RED-ORANGE vertical elevator tower at -355, 806 — sheet_06!) ---
   const mirabel = new THREE.Group()
@@ -1371,12 +1273,9 @@ function buildAlamedaPerimeterAndGomezMorin(
   }
   group.add(tower)
 
-  // Corner businesses narrated by user at Constituyentes × Pasteur: Almacenes Ánfora, Azulejos/Porcelanite, Panadería Lecaroz, Farmacia Guadalajara, Italian Coffee!
+  // Corner businesses narrated by user across Pasteur Sur (duplicate Lecaroz/FarmGdl/Italian removed inside Distrito Alameda GLB superblock)
   makeNamedTower(-52, 695, rotC, 32, 8.2, 18, 0xe5a93e, 'ÁNFORA · MENUDEO', '#1d4d8f', '#f7c600')
   makeNamedTower(-56, 636, rotC + Math.PI, 26, 7.6, 14, 0xe8edf2, 'PORCELANITE · GERSA', '#184e9e', '#ffffff')
-  makeNamedTower(-122, 748, rotC - Math.PI / 2, 18, 6.4, 12, 0xf2eadc, 'PANADERÍA LECAROZ', '#2d4c7c', '#ffe184')
-  makeNamedTower(-82, 792, rotC + Math.PI / 2, 20, 6.2, 12, 0xeef2f6, 'FARM. GUADALAJARA', '#1954a6', '#ff3b30')
-  makeNamedTower(-134, 818, rotC - Math.PI / 2, 16, 6.2, 10, 0x3b2c26, 'ITALIAN COFFEE', '#1f5e3b', '#f5e6c8')
 
   // --- 6. ESTATUA / FUENTE DE LOS CONCHEROS (NE Zaragoza × Pasteur Y-junction corner at -175, 344 — sheet_11 bottom-right!) ---
   const concheros = new THREE.Group()
@@ -1684,13 +1583,21 @@ export function createLivingWorld(
     const routeVal = isNight ? 1.8 : isSunset ? 1.25 : 0.6
     const xmasBase = isNight ? 2.1 : isSunset ? 1.35 : 0.4
 
-    // Update Gómez Morín GLB emissive materials cleanly once per frame
+    // Update Distrito Alameda GLB + annex emissive materials cleanly once per frame
     const gmWinVal = isNight ? 1.45 : isSunset ? 0.85 : 0.12
     const gmSignVal = isNight ? 1.6 : isSunset ? 0.95 : 0.25
     const gmLampVal = isNight ? 2.2 : isSunset ? 1.2 : 0.15
+    const stGlowVal = isNight ? 1.4 : isSunset ? 0.85 : 0.12
+    const stLightVal = isNight ? 2.8 : isSunset ? 1.6 : 0.2
     for (const m of gmHandle.windowGlowMats) m.emissiveIntensity = gmWinVal
     for (const m of gmHandle.signMats) m.emissiveIntensity = gmSignVal
     for (const m of gmHandle.lampGlowMats) m.emissiveIntensity = gmLampVal
+    for (const m of gmHandle.domeLampMats) m.emissiveIntensity = gmLampVal
+    for (const m of gmHandle.domeWindowMats) m.emissiveIntensity = gmWinVal
+    for (const m of gmHandle.domeSignMats) m.emissiveIntensity = gmSignVal
+    for (const m of gmHandle.stadiumGlowMats) m.emissiveIntensity = stGlowVal
+    for (const m of gmHandle.stadiumLightMats) m.emissiveIntensity = stLightVal
+    for (const m of gmHandle.annexGlowMats) m.emissiveIntensity = gmWinVal
 
     // Update shared GLB livery emissive pools once per frame (zero per-agent state churn)
     for (const pool of liveryPools) {

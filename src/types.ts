@@ -52,7 +52,7 @@ export interface CityData {
 }
 
 export type TimeOfDay = 'day' | 'sunset' | 'night'
-export type CameraMode = 'chase' | 'hood' | 'orbit'
+export type CameraMode = 'chase' | 'front' | 'hood' | 'orbit'
 export type VehicleId = 'animo' | 'march' | 'qrobus'
 
 export interface VehicleUpdateOpts {
