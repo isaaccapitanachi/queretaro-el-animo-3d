@@ -1,5 +1,12 @@
 import * as THREE from 'three'
 import type { CityData, Vec2 } from './types'
+import {
+  createGroundGeometryWithBQHole,
+  shouldSkipBuildingForBQ,
+  shouldSkipParkForBQ,
+  shouldSkipRoadForBQ
+} from './arcosCrossing'
+import { buildBQCrossing } from './arcosCrossingBuild'
 
 export type ColliderShape =
   | {
@@ -515,20 +522,75 @@ function buildBuildingsMeshes(
       majorRoadSegs.push([r.p[i][0], r.p[i][1], r.p[i + 1][0], r.p[i + 1][1], hw])
     }
   }
+  // Spatial hash of major road segments so polygon-vs-road checks stay fast
+  const ROAD_CELL = 80
+  const majorRoadGrid = new Map<string, number[]>()
+  for (let i = 0; i < majorRoadSegs.length; i++) {
+    const s = majorRoadSegs[i]
+    const gx0 = Math.floor((Math.min(s[0], s[2]) - s[4]) / ROAD_CELL)
+    const gx1 = Math.floor((Math.max(s[0], s[2]) + s[4]) / ROAD_CELL)
+    const gz0 = Math.floor((Math.min(s[1], s[3]) - s[4]) / ROAD_CELL)
+    const gz1 = Math.floor((Math.max(s[1], s[3]) + s[4]) / ROAD_CELL)
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const key = `${gx},${gz}`
+        let arr = majorRoadGrid.get(key)
+        if (!arr) {
+          arr = []
+          majorRoadGrid.set(key, arr)
+        }
+        arr.push(i)
+      }
+    }
+  }
+  const segDist = (px: number, pz: number, s: [number, number, number, number, number]): number => {
+    const dx = s[2] - s[0]
+    const dz = s[3] - s[1]
+    const l2 = dx * dx + dz * dz
+    const t = l2 > 1e-4 ? Math.max(0, Math.min(1, ((px - s[0]) * dx + (pz - s[1]) * dz) / l2)) : 0
+    return Math.hypot(px - (s[0] + t * dx), pz - (s[1] + t * dz))
+  }
   const centroidOnMajorRoad = (cx: number, cz: number): boolean => {
-    for (let i = 0; i < majorRoadSegs.length; i++) {
-      const s = majorRoadSegs[i]
-      const minX = Math.min(s[0], s[2]) - s[4]
-      const maxX = Math.max(s[0], s[2]) + s[4]
-      if (cx < minX || cx > maxX) continue
-      const minZ = Math.min(s[1], s[3]) - s[4]
-      const maxZ = Math.max(s[1], s[3]) + s[4]
-      if (cz < minZ || cz > maxZ) continue
+    const gx = Math.floor(cx / ROAD_CELL)
+    const gz = Math.floor(cz / ROAD_CELL)
+    const list = majorRoadGrid.get(`${gx},${gz}`)
+    if (!list) return false
+    for (const idx of list) {
+      const s = majorRoadSegs[idx]
+      if (segDist(cx, cz, s) < s[4]) return true
+    }
+    return false
+  }
+  const polygonOnMajorRoad = (pts: Vec2[], minX: number, maxX: number, minZ: number, maxZ: number): boolean => {
+    const cand = new Set<number>()
+    const gx0 = Math.floor((minX - 6) / ROAD_CELL)
+    const gx1 = Math.floor((maxX + 6) / ROAD_CELL)
+    const gz0 = Math.floor((minZ - 6) / ROAD_CELL)
+    const gz1 = Math.floor((maxZ + 6) / ROAD_CELL)
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const list = majorRoadGrid.get(`${gx},${gz}`)
+        if (list) for (const idx of list) cand.add(idx)
+      }
+    }
+    for (const idx of cand) {
+      const s = majorRoadSegs[idx]
+      if (maxX < Math.min(s[0], s[2]) - s[4] || minX > Math.max(s[0], s[2]) + s[4]) continue
+      if (maxZ < Math.min(s[1], s[3]) - s[4] || minZ > Math.max(s[1], s[3]) + s[4]) continue
+      // Any vertex inside the carriageway buffer?
+      for (const [px, pz] of pts) {
+        if (segDist(px, pz, s) < s[4] * 0.9) return true
+      }
+      // Road centreline passing through the building footprint?
       const dx = s[2] - s[0]
       const dz = s[3] - s[1]
-      const l2 = dx * dx + dz * dz
-      const t = l2 > 1e-4 ? Math.max(0, Math.min(1, ((cx - s[0]) * dx + (cz - s[1]) * dz) / l2)) : 0
-      if (Math.hypot(cx - (s[0] + t * dx), cz - (s[1] + t * dz)) < s[4]) return true
+      const L = Math.hypot(dx, dz)
+      if (L < 0.2) continue
+      const steps = Math.max(2, Math.min(40, Math.ceil(L / 2.5)))
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps
+        if (pointInPolygon(s[0] + dx * t, s[1] + dz * t, pts)) return true
+      }
     }
     return false
   }
@@ -555,8 +617,11 @@ function buildBuildingsMeshes(
     cx /= pts.length
     cz /= pts.length
 
-    // Skip stray polygons dropped on major roads, Alameda interior, raw Qrobús Alameda box, El Tanque cistern, or Hotel Mirabel (replaced by iconic models!)
+    // Skip polygons intersecting major avenues (not just the centroid!), the BQ crossing corridor,
+    // Alameda interior, raw Qrobús Alameda box, El Tanque cistern, or Hotel Mirabel (iconic models replace them)
     if (centroidOnMajorRoad(cx, cz)) continue
+    if (polygonOnMajorRoad(pts, minX, maxX, minZ, maxZ)) continue
+    if (shouldSkipBuildingForBQ(b)) continue
     if (Math.hypot(cx - -204.1, cz - 706.6) < 28) continue
     if (Math.hypot(cx - data.landmarks.el_tanque[0], cz - data.landmarks.el_tanque[1]) < 34) continue
     if (Math.hypot(cx - -355.0, cz - 806.1) < 26) continue
@@ -826,6 +891,7 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
   }
 
   for (const r of data.roads) {
+    if (shouldSkipRoadForBQ(r)) continue
     if (r.k === 'T' || r.k === 'P' || r.k === 'S') {
       // Slightly tighter carriageway (0.42 * w) + warm stone sidewalk curb apron beneath so asphalt stays off buildings
       addRibbon(curbPos, r.p, r.w * 0.5, 0.065, false)
@@ -884,6 +950,8 @@ function buildParksMesh(data: CityData): THREE.Group {
     if (pk.p.length < 3) continue
     // Alameda Hidalgo is built with its true rotated architectural geometry in buildAlamedaHidalgo()
     if (pk.n === 'Alameda Hidalgo') continue
+    // BQ crossing park polygon is rebuilt as the depressed trench + esplanade in buildBQCrossing()
+    if (shouldSkipParkForBQ(pk)) continue
 
     const contour = pk.p.map(([x, z]) => new THREE.Vector2(x, -z))
     const tris = THREE.ShapeUtils.triangulateShape(contour, [])
@@ -2250,11 +2318,9 @@ function buildDistantHorizon(): THREE.Group {
   const group = new THREE.Group()
 
   const ridgeNearMat = new THREE.MeshStandardMaterial({ color: 0x8d9b84, roughness: 0.96, metalness: 0 })
-  const ridgeFarMat = new THREE.MeshStandardMaterial({ color: 0x7e9296, roughness: 0.96, metalness: 0 })
-  const towerWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe6edf4, roughness: 0.55, metalness: 0.15 })
-  const towerGlassMat = new THREE.MeshStandardMaterial({ color: 0x7996b0, roughness: 0.35, metalness: 0.35 })
+  const ridgeFarMat = new THREE.MeshStandardMaterial({ color: 0x83969a, roughness: 0.96, metalness: 0 })
 
-  // Smooth distant mountain ridges — guaranteed edge clearance >= 1,950 m from the entire playable city!
+  // Distant mountain ridges around the Querétaro valley (same real silhouettes: Cimatario, La Cañada, Juriquilla, Campanario)
   const ridges: [number, number, number, number, number, number, boolean][] = [
     [220, 3250, 950, 215, 1.8, 0.72, false],    // Cerro del Cimatario (far South)
     [-1650, 3050, 820, 155, 1.5, 0.75, true],   // South-West hills
@@ -2262,7 +2328,13 @@ function buildDistantHorizon(): THREE.Group {
     [3280, 920, 820, 150, 1.25, 0.9, false],    // Loma Dorada (far South-East)
     [-3250, -1450, 850, 145, 1.35, 0.85, true], // Far West-North hills
     [250, -3150, 950, 170, 1.7, 0.72, true],    // North ridge (Juriquilla / Álamos)
-    [2250, -2750, 850, 160, 1.4, 0.8, true]     // North-East ridge (Campanario)
+    [2250, -2750, 850, 160, 1.4, 0.8, true],    // North-East ridge (Campanario)
+    // Secondary overlapping ridges for a more natural, layered horizon line
+    [-650, 3420, 780, 120, 1.6, 0.7, true],
+    [1500, 3280, 760, 110, 1.5, 0.75, true],
+    [3550, 120, 760, 135, 1.1, 1.0, true],
+    [-3100, 650, 760, 125, 1.15, 0.95, true],
+    [-950, -3300, 800, 145, 1.5, 0.8, true]
   ]
 
   for (const [x, z, r, h, sx, sz, far] of ridges) {
@@ -2273,22 +2345,72 @@ function buildDistantHorizon(): THREE.Group {
     group.add(mesh)
   }
 
-  // Grounded distant skyline high-rise silhouettes anchored solidly into the ground (yBase = -6, NEVER floating!)
-  const skylineTowers: [number, number, number, number, number, boolean][] = [
-    [2520, -760, 28, 120, 26, false],
-    [2570, -680, 24, 98, 22, true],
-    [2480, 480, 26, 112, 24, true],
-    [260, 2420, 26, 134, 24, false],
-    [320, 2450, 22, 108, 22, true],
-    [-680, 2380, 24, 104, 22, false],
-    [1380, -2280, 26, 118, 24, false],
-    [1440, -2240, 22, 96, 22, true]
+  // Low-rise Querétaro horizon: hundreds of grounded 1-3 storey terracotta/cream blocks
+  // placed beyond the playable city (1,450–2,100 m out), so the skyline stays authentic
+  // (no generic skyscraper cubes floating on the horizon).
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe7d8c3, roughness: 0.92 })
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xb7684d, roughness: 0.9 })
+  const bodyGeo = new THREE.BoxGeometry(1, 1, 1)
+  bodyGeo.translate(0, 0.5, 0)
+  const roofGeo = new THREE.BoxGeometry(1, 1, 1)
+  roofGeo.translate(0, 0.5, 0)
+  const COUNT = 440
+  const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, COUNT)
+  const roofInst = new THREE.InstancedMesh(roofGeo, roofMat, COUNT)
+  const dummy = new THREE.Object3D()
+  for (let i = 0; i < COUNT; i++) {
+    const r1 = hash2(i * 1.31, 17.7)
+    const r2 = hash2(i * 2.17 + 5, 3.3)
+    const r3 = hash2(i * 0.73 + 9, 41.2)
+    // Bias most growth toward the north/north-west (Juriquilla, Santa Fe, El Refugio)
+    // and around the valley floor; leave the southern hills more open.
+    let ang = r1 * Math.PI * 2
+    if (i % 5 < 3) ang = -Math.PI * 0.75 + (r1 - 0.5) * Math.PI * 1.05
+    const rad = 1550 + r2 * 520
+    const x = Math.cos(ang) * rad
+    const z = Math.sin(ang) * rad
+    const w = 12 + r3 * 26
+    const d = 10 + hash2(i * 5.1, 7.9) * 22
+    const h = 5 + Math.floor(r2 * 3) * 3.1 + r3 * 4
+    dummy.position.set(x, -0.5, z)
+    dummy.rotation.set(0, r1 * Math.PI, 0)
+    dummy.scale.set(w, h, d)
+    dummy.updateMatrix()
+    bodyInst.setMatrixAt(i, dummy.matrix)
+    dummy.position.y = h - 0.5
+    dummy.scale.set(w * 1.04, 1.1, d * 1.04)
+    dummy.updateMatrix()
+    roofInst.setMatrixAt(i, dummy.matrix)
+  }
+  bodyInst.instanceMatrix.needsUpdate = true
+  roofInst.instanceMatrix.needsUpdate = true
+  bodyInst.receiveShadow = false
+  group.add(bodyInst, roofInst)
+
+  // Restrained, believable mid-rise clusters far away (hotels / residential towers of Juriquilla
+  // and Bernardo Quintana), kept low-contrast and well outside the playable bounds.
+  const towerWhiteMat = new THREE.MeshStandardMaterial({ color: 0xd9dfe5, roughness: 0.7, metalness: 0.08 })
+  const towerGlassMat = new THREE.MeshStandardMaterial({ color: 0x8199ad, roughness: 0.5, metalness: 0.2 })
+  const clusterDefs: [number, number, number, number][] = [
+    [-520, -2320, 5, -0.55],
+    [2140, -1260, 4, -0.35],
+    [1760, 1960, 3, 0.45]
   ]
-  for (const [x, z, w, h, d, glass] of skylineTowers) {
-    const tMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), glass ? towerGlassMat : towerWhiteMat)
-    tMesh.position.set(x, h * 0.5 - 6, z)
-    tMesh.rotation.y = hash2(x, z) * 0.6
-    group.add(tMesh)
+  for (const [cx, cz, count, baseYaw] of clusterDefs) {
+    for (let k = 0; k < count; k++) {
+      const h1 = hash2(cx + k * 11.3, cz)
+      const h2 = hash2(cz - k * 7.1, cx)
+      const w = 14 + h1 * 6
+      const d = 12 + h2 * 6
+      const h = 34 + h1 * 28 + (k === 0 ? 14 : 0)
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        k % 2 === 0 ? towerWhiteMat : towerGlassMat
+      )
+      m.position.set(cx + (k - count / 2) * 27 + (h2 - 0.5) * 12, h / 2 - 2, cz + (h1 - 0.5) * 22)
+      m.rotation.y = baseYaw + h2 * 0.5
+      group.add(m)
+    }
   }
 
   return group
@@ -2315,13 +2437,12 @@ export function buildCity(data: CityData): CityWorld {
   const group = new THREE.Group()
   const colliders: ColliderShape[] = []
 
-  // Base terrain plane
+  // Base terrain plane with the sunken BQ crossing corridor cut out
   const groundTex = createGroundTexture()
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(7600, 7600),
+    createGroundGeometryWithBQHole(),
     new THREE.MeshStandardMaterial({ map: groundTex, color: 0xebe0cf, roughness: 0.95, metalness: 0 })
   )
-  ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
   group.add(ground)
 
@@ -2339,6 +2460,9 @@ export function buildCity(data: CityData): CityWorld {
 
   const acueducto = buildAcueducto(data, rubbleTex, quoinTex, colliders)
   group.add(acueducto.group)
+
+  // Detailed reconstructed Blvd. Bernardo Quintana × Calzada de los Arcos crossing
+  group.add(buildBQCrossing(colliders))
 
   group.add(buildHistoricLandmarks(data, canteraTex, colliders))
 

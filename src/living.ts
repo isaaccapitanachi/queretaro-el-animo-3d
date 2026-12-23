@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { CityData, TimeOfDay } from './types'
+import { bqLaneCenter, bqLoc, bqTrafficElevation, bqUnloc } from './arcosCrossing'
 
 export interface LivingWorld {
   group: THREE.Group
@@ -35,6 +36,7 @@ interface TrafficAgent {
   wheels: THREE.Object3D[]
   headlights: THREE.MeshStandardMaterial
   taillights: THREE.MeshStandardMaterial
+  trench?: boolean
 }
 
 interface PedestrianAgent {
@@ -52,6 +54,7 @@ interface PedestrianAgent {
   dir: 1 | -1
   speed: number
   phase: number
+  baseY?: number
 }
 
 interface BirdAgent {
@@ -554,130 +557,14 @@ function buildArcosCorridorProps(
   const darkSteel = new THREE.MeshStandardMaterial({ color: 0x25282c, roughness: 0.5, metalness: 0.65 })
   const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x3b3530, roughness: 0.48, metalness: 0.6 })
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0xd6cfc4, roughness: 0.9 })
-  const pinkPlazaMat = new THREE.MeshStandardMaterial({ color: 0xdca594, roughness: 0.86 })
-  const pinkParapetMat = new THREE.MeshStandardMaterial({ color: 0xc97b68, roughness: 0.8 })
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x9ec4d6, transparent: true, opacity: 0.35, roughness: 0.1 })
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4e2d, roughness: 0.82 })
   const fenceGreyMat = new THREE.MeshStandardMaterial({ color: 0x7b8087, roughness: 0.65, metalness: 0.4 })
   const greenFenceMat = new THREE.MeshStandardMaterial({ color: 0x1b5239, roughness: 0.6, metalness: 0.4 })
-  const treeLeafMat = new THREE.MeshStandardMaterial({ color: 0x4b7f38, roughness: 0.88 })
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.94 })
 
-  // --- 1. DETAILED EXPLANADA DE BLVD. BERNARDO QUINTANA × LOS ARCOS (shot_01–shot_05!) ---
-  const bqExplanada = placeAt(910, 0, 0)
-  const trenchDark = new THREE.MeshBasicMaterial({ color: 0x1c1f24 })
-  const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xf7c600 })
-
-  for (const side of [-1, 1]) {
-    // Wide salmon-pink stone pedestrian plaza apron spanning BQ crossing
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(74, 0.18, 26), pinkPlazaMat)
-    deck.position.set(0, 0.09, side * 27)
-    deck.receiveShadow = true
-    bqExplanada.add(deck)
-
-    // Depressed paso-a-desnivel trench running under the pedestrian plaza + yellow stripe along trench floor
-    const zPos = side * 26
-    const pit = new THREE.Mesh(new THREE.BoxGeometry(16, 0.22, 34), trenchDark)
-    pit.position.set(0, 0.03, zPos + side * 6)
-    bqExplanada.add(pit)
-    const pitLine = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.24, 30), yellowLineMat)
-    pitLine.position.set(0, 0.04, zPos + side * 6)
-    bqExplanada.add(pitLine)
-
-    // Pink cantera parapet walls + black ornate wrought-iron railings framing the trench!
-    for (const wx of [-8.2, 8.2]) {
-      const pWall = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.9, 30), pinkParapetMat)
-      pWall.position.set(wx, 0.45, zPos + side * 6)
-      pWall.castShadow = true
-      bqExplanada.add(pWall)
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.14, 30.2), concreteMat)
-      cap.position.set(wx, 0.94, zPos + side * 6)
-      bqExplanada.add(cap)
-      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 30), darkSteel)
-      topRail.position.set(wx, 1.62, zPos + side * 6)
-      bqExplanada.add(topRail)
-      const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 30), darkSteel)
-      midRail.position.set(wx, 1.28, zPos + side * 6)
-      bqExplanada.add(midRail)
-      for (let rz = -14; rz <= 14; rz += 2.0) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.08), darkSteel)
-        post.position.set(wx, 1.28, zPos + side * 6 + rz)
-        bqExplanada.add(post)
-      }
-    }
-    const endWall = new THREE.Mesh(new THREE.BoxGeometry(17.1, 0.9, 0.68), pinkParapetMat)
-    endWall.position.set(0, 0.45, zPos - side * 8.5)
-    bqExplanada.add(endWall)
-    const endRail = new THREE.Mesh(new THREE.BoxGeometry(17.1, 0.1, 0.12), darkSteel)
-    endRail.position.set(0, 1.62, zPos - side * 8.5)
-    bqExplanada.add(endRail)
-
-    // Black bollards + curved gooseneck lampposts + leafy plaza shade trees + stone benches right on the explanada (shot_01 & shot_02!)
-    for (let bx = -22; bx <= 22; bx += 4.2) {
-      if (Math.abs(bx) < 9.5) continue
-      const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.85, 8), darkSteel)
-      bol.position.set(bx, 0.42, side * 14.6)
-      bqExplanada.add(bol)
-    }
-    for (const tx of [-18, 18]) {
-      // Explanada stone planter with shade tree & wooden bench
-      const planter = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.48, 4.2), pinkParapetMat)
-      planter.position.set(tx, 0.24, side * 24)
-      bqExplanada.add(planter)
-      const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 3.2, 7), trunkMat)
-      tr.position.set(tx, 1.8, side * 24)
-      bqExplanada.add(tr)
-      const cr = new THREE.Mesh(new THREE.IcosahedronGeometry(2.4, 1), treeLeafMat)
-      cr.scale.set(1.2, 0.75, 1.15)
-      cr.position.set(tx, 4.5, side * 24)
-      cr.castShadow = true
-      bqExplanada.add(cr)
-
-      // Tall black curved colonial streetlamp on explanada
-      const lp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 6.2, 6), darkSteel)
-      lp.position.set(tx * 0.72, 3.1, side * 16.2)
-      bqExplanada.add(lp)
-      const lb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.28, 8, 6),
-        new THREE.MeshStandardMaterial({ color: 0xfff3d4, emissive: 0xffc055, emissiveIntensity: 0.4 })
-      )
-      lb.position.set(tx * 0.72, 6.3, side * 16.2)
-      bqExplanada.add(lb)
-    }
-  }
-
-  // Yellow sticker-bombed pedestrian warning sign on the pier nose (shot_03!)
-  const pedSignTex = makeSignTex(128, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#f7c600'; ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = '#181818'; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8)
-    ctx.fillStyle = '#181818'; ctx.beginPath(); ctx.arc(w / 2, 34, 12, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(w / 2 - 8, 48, 16, 36)
-    ctx.fillStyle = '#e53935'; ctx.fillRect(16, 78, 28, 22)
-    ctx.fillStyle = '#1e88e5'; ctx.fillRect(72, 68, 34, 24)
-    ctx.fillStyle = '#43a047'; ctx.fillRect(42, 92, 26, 20)
-  })
-  const pPost = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.5, 6), darkSteel)
-  pPost.position.set(-34, 1.25, 2.2); bqExplanada.add(pPost)
-  const pPlate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.06), new THREE.MeshStandardMaterial({ map: pedSignTex }))
-  pPlate.position.set(-34, 2.35, 2.2); pPlate.rotation.z = Math.PI / 4; bqExplanada.add(pPlate)
-
-  // Overhead green highway sign gantries at BQ (shot_01 & shot_04!)
-  const makeHighwaySign = (along: number, perp: number, yaw: number, l1: string, l2: string) => {
-    const tex = makeSignTex(512, 160, (ctx, w, h) => {
-      ctx.fillStyle = '#0d6b38'; ctx.fillRect(0, 0, w, h)
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 8; ctx.strokeRect(8, 8, w - 16, h - 16)
-      ctx.fillStyle = '#ffffff'; ctx.font = '800 30px "Plus Jakarta Sans", sans-serif'; ctx.textAlign = 'center'
-      ctx.fillText(l1, w / 2, 62); ctx.font = '700 24px "Plus Jakarta Sans", sans-serif'; ctx.fillText(l2, w / 2, 114)
-    })
-    const sg = placeAt(along, perp, yaw)
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 6.4, 8), darkSteel); p.position.set(0, 3.2, 0); sg.add(p)
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 6.8), darkSteel); arm.position.set(0, 5.8, -3.2); sg.add(arm)
-    const board = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.55, 5.1), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 }))
-    board.position.set(0, 5.8, -4.1); sg.add(board)
-  }
-  makeHighwaySign(872, 14.5, 0, 'QUERÉTARO Centro ↑', 'JURIQUILLA →  ·  B. QUINTANA')
-  makeHighwaySign(952, -15.0, Math.PI, 'MÉXICO ↑  ·  AEROPUERTO ←', 'CALZADA DE LOS ARCOS')
-
-  // --- 2. CONTINUOUS NAMED COMMERCIAL CORRIDOR ALONG BOTH SIDES OF CALZADA DE LOS ARCOS ---
+  // --- 1. CONTINUOUS NAMED COMMERCIAL CORRIDOR ALONG BOTH SIDES OF CALZADA DE LOS ARCOS ---
+  // (The Blvd. Bernardo Quintana × Calzada de los Arcos crossing itself — sunken carriageways,
+  //  bridge, esplanade, fountain, signage and railings — is built in src/arcosCrossingBuild.ts)
   const addStore = (
     along: number, perp: number, yaw: number,
     w: number, h: number, d: number, bodyColor: number, faceTex?: THREE.CanvasTexture,
@@ -847,9 +734,8 @@ function buildArcosCorridorProps(
   addStore(595, 18.6, 0, 26, 6.8, 8.5, 0xede5d8, oxxoTex)             // OXXO mid-Arcos
   addStore(690, 18.6, 0, 24, 6.2, 8.0, 0xe0d1c0)
   addStore(765, 18.5, 0, 22, 6.4, 8.0, 0xd5b391)
-  addStore(835, 18.2, 0, 18, 5.4, 7.5, 0xeae5dc, oxxoTex)             // OXXO BQ corner
-  addStore(858, 18.5, 0, 22, 7.2, 8.5, 0xc4a978, bufaloTex)           // Búfalo · Notaría 34
-  addStore(995, 18.5, 0, 24, 5.6, 8.0, 0xf2f0ec, cocaTex)             // Coca-Cola strip
+  addStore(971, 18.5, 0, 18, 6.2, 7.6, 0xc4a978, bufaloTex)           // Búfalo · Notaría 34 (just east of the crossing)
+  addStore(995, 18.5, 0, 24, 5.6, 8.0, 0xf2f0ec, cocaTex)             // Coca-Cola strip (east of crossing)
   addStore(1040, 18.2, 0, 20, 6.6, 8.0, 0xedeae4, rentaTex)           // Renta 442 168 3036
   addStore(1110, 18.5, 0, 28, 7.0, 9.0, 0xe6d6c3)
 
@@ -863,8 +749,7 @@ function buildArcosCorridorProps(
   addStore(715, -18.8, Math.PI, 24, 6.2, 8.0, 0xc2b8ac, undefined, { metalFence: true })
   addStore(785, -18.5, Math.PI, 24, 7.2, 9.0, 0xdfe2e6)
   addStore(818, -18.2, Math.PI, 20, 3.8, 2.2, 0xf25c19, mcWallTex, { bollards: true })
-  addStore(848, -18.6, Math.PI, 22, 6.8, 8.5, 0xece8e0)
-  addStore(958, -18.4, Math.PI, 24, 7.4, 9.5, 0x1b4731, selvaTex, { awningColor: 0x8b261d, greenFence: true, bollards: true })
+  addStore(958, -18.4, Math.PI, 24, 7.4, 9.5, 0x1b4731, selvaTex, { awningColor: 0x8b261d, greenFence: true, bollards: true }) // Selva Taurina Los Arcos
   addStore(1020, -18.5, Math.PI, 28, 6.4, 8.5, 0xd8d3cb)
   addStore(1095, -18.6, Math.PI, 26, 5.8, 8.0, 0xe5d6c3)
 
@@ -941,8 +826,7 @@ function buildArcosCorridorProps(
 
   const arcSignals: [number, string][] = [
     [216, 'INDEPENDENCIA'],
-    [470, 'R. FAMILIAR'],
-    [910, 'B. QUINTANA']
+    [470, 'R. FAMILIAR']
   ]
   for (const [al, label] of arcSignals) {
     const cg = placeAt(al, 0, 0)
@@ -1218,7 +1102,8 @@ export function createLivingWorld(data: CityData): LivingWorld {
 
   const addTrafficLane = (
     x0: number, z0: number, x1: number, z1: number,
-    count: number, speedMin: number, speedMax: number, busChance = 5
+    count: number, speedMin: number, speedMax: number, busChance = 5,
+    trench = false
   ) => {
     const ldx = x1 - x0; const ldz = z1 - z0; const len = Math.hypot(ldx, ldz)
     const dirX = ldx / len; const dirZ = ldz / len
@@ -1251,7 +1136,8 @@ export function createLivingWorld(data: CityData): LivingWorld {
         curZ: z0 + dirZ * startDist,
         wheels: built.wheels,
         headlights: built.headlights,
-        taillights: built.taillights
+        taillights: built.taillights,
+        trench
       })
     }
   }
@@ -1260,10 +1146,13 @@ export function createLivingWorld(data: CityData): LivingWorld {
   addTrafficLane(p1[0] + ux * 35 + nx * 9.3, p1[1] + uz * 35 + nz * 9.3, p1[0] + ux * (aqLen - 35) + nx * 9.3, p1[1] + uz * (aqLen - 35) + nz * 9.3, 12, 11, 17, 6)
   addTrafficLane(p1[0] + ux * (aqLen - 35) - nx * 10.2, p1[1] + uz * (aqLen - 35) - nz * 10.2, p1[0] + ux * 35 - nx * 10.2, p1[1] + uz * 35 - nz * 10.2, 12, 11, 17, 6)
 
-  // Blvd. Bernardo Quintana passing beneath Los Arcos
-  const bq = data.landmarks.bernardo_quintana_arcos
-  addTrafficLane(bq[0] - 250 * nx + 9 * ux, bq[1] - 250 * nz + 9 * uz, bq[0] + 250 * nx + 9 * ux, bq[1] + 250 * nz + 9 * uz, 6, 14, 21, 5)
-  addTrafficLane(bq[0] + 250 * nx - 9 * ux, bq[1] + 250 * nz - 9 * uz, bq[0] - 250 * nx - 9 * ux, bq[1] - 250 * nz - 9 * uz, 6, 14, 21, 5)
+  // Blvd. Bernardo Quintana main carriageways through the Los Arcos trench (real OSM centres)
+  const bqWestA = bqUnloc(bqLaneCenter(-116, -1), -116)
+  const bqWestB = bqUnloc(bqLaneCenter(208, -1), 208)
+  addTrafficLane(bqWestA[0], bqWestA[1], bqWestB[0], bqWestB[1], 6, 15, 22, 4, true)
+  const bqEastA = bqUnloc(bqLaneCenter(208, 1), 208)
+  const bqEastB = bqUnloc(bqLaneCenter(-116, 1), -116)
+  addTrafficLane(bqEastA[0], bqEastA[1], bqEastB[0], bqEastB[1], 6, 15, 22, 4, true)
 
   // Av. Constituyentes right past Alameda Hidalgo & Gómez Morín (accurate OSM asphalt lane centerlines!)
   addTrafficLane(-385, 786, -108, 680, 8, 12, 17, 3)
@@ -1275,7 +1164,9 @@ export function createLivingWorld(data: CityData): LivingWorld {
   const pantsPalette = [0x26344a, 0x2b2b2e, 0x5c4c3e, 0x3f4c5c]
   const skinPalette = [0xd49c74, 0xc2865e, 0xe0b08e, 0xa86f4c]
 
-  const addSidewalkWalkers = (x0: number, z0: number, x1: number, z1: number, count: number, seedOffset: number) => {
+  const addSidewalkWalkers = (
+    x0: number, z0: number, x1: number, z1: number, count: number, seedOffset: number, baseY = 0
+  ) => {
     const ldx = x1 - x0; const ldz = z1 - z0; const len = Math.hypot(ldx, ldz)
     for (let i = 0; i < count; i++) {
       const idx = seedOffset + i
@@ -1287,7 +1178,8 @@ export function createLivingWorld(data: CityData): LivingWorld {
         dist: ((i * 0.31 + 0.08) % 1) * len,
         dir: i % 2 === 0 ? 1 : -1,
         speed: 1.1 + (i % 4) * 0.15,
-        phase: idx * 1.2
+        phase: idx * 1.2,
+        baseY
       })
     }
   }
@@ -1301,6 +1193,14 @@ export function createLivingWorld(data: CityData): LivingWorld {
   addSidewalkWalkers(-445, 434, -222, 350, 8, 32)
   // Gómez Morín wide pedestrian plaza apron (strictly south of Constituyentes!)
   addSidewalkWalkers(-288, 768, -216, 742, 6, 40)
+  // Los Arcos esplanade strollers (between the two sunken BQ carriageways)
+  const espA0 = bqUnloc(-6.2, 17); const espA1 = bqUnloc(-6.2, 62)
+  addSidewalkWalkers(espA0[0], espA0[1], espA1[0], espA1[1], 5, 46, 0.146)
+  const espB0 = bqUnloc(5.1, 62); const espB1 = bqUnloc(5.1, 17)
+  addSidewalkWalkers(espB0[0], espB0[1], espB1[0], espB1[1], 5, 51, 0.146)
+  // Calzada bridge north sidewalk above the BQ trench
+  const brA = bqUnloc(-23, -19.2); const brB = bqUnloc(24.5, -19.2)
+  addSidewalkWalkers(brA[0], brA[1], brB[0], brB[1], 4, 56, 0.06)
 
   // 5. Soaring Birds above Los Arcos & Alameda
   const birds: BirdAgent[] = []
@@ -1344,7 +1244,7 @@ export function createLivingWorld(data: CityData): LivingWorld {
       a.dist = (a.dist + a.curSpeed * dt) % a.len
       a.curX = a.p0x + a.dx * a.dist
       a.curZ = a.p0z + a.dz * a.dist
-      a.mesh.position.set(a.curX, 0, a.curZ)
+      a.mesh.position.set(a.curX, a.trench ? bqTrafficElevation(a.curX, a.curZ) : 0, a.curZ)
 
       const spin = -(a.curSpeed * dt) / 0.34
       for (const w of a.wheels) w.rotation.x += spin
@@ -1357,7 +1257,7 @@ export function createLivingWorld(data: CityData): LivingWorld {
       p.dist += p.dir * p.speed * dt
       if (p.dist > p.len) { p.dist = p.len; p.dir = -1 }
       else if (p.dist < 0) { p.dist = 0; p.dir = 1 }
-      p.mesh.position.set(p.p0x + p.dx * p.dist, 0, p.p0z + p.dz * p.dist)
+      p.mesh.position.set(p.p0x + p.dx * p.dist, p.baseY || 0, p.p0z + p.dz * p.dist)
       p.mesh.rotation.y = Math.atan2(p.dx * p.dir, p.dz * p.dir)
       const swing = Math.sin(timeSec * 6.5 + p.phase) * 0.45
       p.leftLeg.rotation.x = swing; p.rightLeg.rotation.x = -swing

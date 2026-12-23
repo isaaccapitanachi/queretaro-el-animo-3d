@@ -8,6 +8,7 @@ import { buildCity } from './city'
 import { createLivingWorld } from './living'
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
+import { createBQElevationTracker, bqUnderBridge, bqUnloc } from './arcosCrossing'
 
 const SHOUT_PHRASES = [
   '¡ÁNIMO!',
@@ -218,6 +219,10 @@ async function init() {
   // Forward direction (dx, dz) maps to yaw = Math.atan2(-dx, -dz)
   const lm = cityData.landmarks
   const yawTo = (dx: number, dz: number) => Math.atan2(-dx, -dz)
+  const bqSpotPos = bqUnloc(-36, 6.6)
+  const bqSpotLook = bqUnloc(8, 6.0)
+  const bqSurPos = bqUnloc(14.2, 90)
+  const bqSurLook = bqUnloc(0, 34)
   const SPOTS: Record<string, TeleportSpot> = {
     arcos: {
       id: 'arcos',
@@ -228,10 +233,17 @@ async function init() {
     },
     bq: {
       id: 'bq',
-      label: 'Blvd. Bernardo Quintana · Bajo Los Arcos',
-      x: lm.bernardo_quintana_arcos[0] + 18,
-      z: lm.bernardo_quintana_arcos[1] + 22,
-      yaw: yawTo(-8.9, -11.5) // Driving right underneath Los Arcos!
+      label: 'Calzada de los Arcos · Puente sobre Blvd. Bernardo Quintana',
+      x: bqSpotPos[0],
+      z: bqSpotPos[1],
+      yaw: yawTo(bqSpotLook[0] - bqSpotPos[0], bqSpotLook[1] - bqSpotPos[1]) // Driving east across the bridge toward Los Arcos
+    },
+    bqsur: {
+      id: 'bqsur',
+      label: 'Blvd. Bernardo Quintana · Deprimido y Explanada de los Arcos',
+      x: bqSurPos[0],
+      z: bqSurPos[1],
+      yaw: yawTo(bqSurLook[0] - bqSurPos[0], bqSurLook[1] - bqSurPos[1]) // Northbound along the sunken lanes toward the fountain & bridge
     },
     tanque: {
       id: 'tanque',
@@ -295,6 +307,8 @@ async function init() {
   }
 
   let cameraMode: CameraMode = 'chase'
+  let vehicleElev = 0
+  const bqElevation = createBQElevationTracker()
   let timeOfDay: TimeOfDay = 'day'
   let phraseIdx = 0
 
@@ -306,6 +320,30 @@ async function init() {
   let dragging = false
   let lastPointerX = 0
   let lastPointerY = 0
+  // TEMP-DEBUG
+  let debugFly: { x: number; y: number; z: number; tx: number; ty: number; tz: number } | null = null
+  ;(window as any).__q3d = {
+    view: (x: number, z: number, yaw: number, oy: number, op: number, od: number) => {
+      vehicle.x = x; vehicle.z = z; vehicle.yaw = yaw; vehicle.speed = 0
+      cameraMode = 'orbit'
+      orbitYaw = oy; orbitPitch = op; orbitDist = od
+      bqElevation.reset()
+      vehicleElev = 0
+      activeVehicle.root.position.set(x, 0, z)
+      activeVehicle.root.rotation.y = yaw
+    },
+    fly: (x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
+      debugFly = { x, y, z, tx, ty, tz }
+    },
+    nofly: () => { debugFly = null },
+    get: () => ({ x: vehicle.x, z: vehicle.z, elev: vehicleElev, yaw: vehicle.yaw }),
+    orbit: (oy: number, op: number, od: number) => { orbitYaw = oy; orbitPitch = op; orbitDist = od },
+    projectLocal: (p: number, q: number, y = 0.3) => {
+      const w = bqUnloc(p, q)
+      const v = new THREE.Vector3(w[0], y, w[1]).project(camera)
+      return [(v.x * 0.5 + 0.5) * window.innerWidth, (-v.y * 0.5 + 0.5) * window.innerHeight]
+    }
+  }
 
   // Input state
   const keys = new Set<string>()
@@ -421,34 +459,40 @@ async function init() {
   )
   const camTarget = new THREE.Vector3(vehicle.x, 1.8, vehicle.z)
 
+  // Keep the chase camera below the Calzada bridge deck while driving through the underpass
+  const clampTrenchCamY = (x: number, y: number, z: number) =>
+    vehicleElev < -1 && bqUnderBridge(x, z) ? Math.min(y, vehicleElev + 3.35) : y
+
   const snapCameraToVehicle = () => {
     const fwdX = -Math.sin(vehicle.yaw)
     const fwdZ = -Math.cos(vehicle.yaw)
     if (cameraMode === 'chase') {
+      const cx = vehicle.x + Math.sin(vehicle.yaw) * activeVehicle.chaseDistBase
+      const cz = vehicle.z + Math.cos(vehicle.yaw) * activeVehicle.chaseDistBase
       camPos.set(
-        vehicle.x + Math.sin(vehicle.yaw) * activeVehicle.chaseDistBase,
-        activeVehicle.chaseHeightBase,
-        vehicle.z + Math.cos(vehicle.yaw) * activeVehicle.chaseDistBase
+        cx,
+        clampTrenchCamY(cx, activeVehicle.chaseHeightBase + vehicleElev, cz),
+        cz
       )
-      camTarget.set(vehicle.x + fwdX * 6.5, 1.85, vehicle.z + fwdZ * 6.5)
+      camTarget.set(vehicle.x + fwdX * 6.5, 1.85 + vehicleElev, vehicle.z + fwdZ * 6.5)
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
     } else if (cameraMode === 'hood') {
       camPos.set(
         vehicle.x + fwdX * activeVehicle.hoodCamForward - Math.cos(vehicle.yaw) * 0.25,
-        activeVehicle.hoodCamHeight,
+        activeVehicle.hoodCamHeight + vehicleElev,
         vehicle.z + fwdZ * activeVehicle.hoodCamForward + Math.sin(vehicle.yaw) * 0.25
       )
-      camTarget.set(vehicle.x + fwdX * 26, activeVehicle.hoodCamHeight - 0.35, vehicle.z + fwdZ * 26)
+      camTarget.set(vehicle.x + fwdX * 26, activeVehicle.hoodCamHeight - 0.35 + vehicleElev, vehicle.z + fwdZ * 26)
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
     } else if (cameraMode === 'orbit') {
       camPos.set(
         vehicle.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist,
-        Math.max(4, Math.sin(orbitPitch) * orbitDist),
+        Math.max(4, Math.sin(orbitPitch) * orbitDist) + vehicleElev,
         vehicle.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist
       )
-      camTarget.set(vehicle.x, 3.0, vehicle.z)
+      camTarget.set(vehicle.x, 3.0 + vehicleElev, vehicle.z)
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
     }
@@ -476,6 +520,8 @@ async function init() {
     vehicle.steer = 0
     chaseLookOffset = 0
     orbitYaw = s.yaw + 0.45
+    bqElevation.reset()
+    vehicleElev = 0
     activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
     activeVehicle.root.rotation.y = vehicle.yaw
     snapCameraToVehicle()
@@ -500,7 +546,7 @@ async function init() {
     vehicles.animo.root.visible = id === 'animo'
     vehicles.march.root.visible = id === 'march'
     vehicles.qrobus.root.visible = id === 'qrobus'
-    activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
+    activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
     activeVehicle.root.rotation.y = vehicle.yaw
     animoBtn.textContent = id === 'animo' ? '¡ÁNIMO!' : id === 'qrobus' ? 'CLAXON BUS' : 'CLAXON'
     document.querySelectorAll<HTMLButtonElement>('[data-vehicle]').forEach((btn) => {
@@ -821,8 +867,11 @@ async function init() {
       vehicle.honkTimer = Math.max(0, vehicle.honkTimer - dt)
     }
 
+    // Sunken BQ trench elevation (ramps/portals under the Calzada bridge)
+    vehicleElev = bqElevation.update(vehicle.x, vehicle.z)
+
     // Update active player vehicle mesh & animations
-    activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
+    activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
     activeVehicle.root.rotation.y = vehicle.yaw
     activeVehicle.update({
       dt,
@@ -871,12 +920,14 @@ async function init() {
       const lookYaw = vehicle.yaw + chaseLookOffset
       const dist = activeVehicle.chaseDistBase + Math.min(3.8, Math.abs(vehicle.speed) * 0.09)
       const height = activeVehicle.chaseHeightBase + Math.min(0.95, Math.abs(vehicle.speed) * 0.022)
+      const cx = vehicle.x + Math.sin(lookYaw) * dist
+      const cz = vehicle.z + Math.cos(lookYaw) * dist
       desiredCam.set(
-        vehicle.x + Math.sin(lookYaw) * dist,
-        height,
-        vehicle.z + Math.cos(lookYaw) * dist
+        cx,
+        clampTrenchCamY(cx, height + vehicleElev, cz),
+        cz
       )
-      desiredTarget.set(vehicle.x + fwdX * 6.5, 1.85, vehicle.z + fwdZ * 6.5)
+      desiredTarget.set(vehicle.x + fwdX * 6.5, 1.85 + vehicleElev, vehicle.z + fwdZ * 6.5)
       camPos.lerp(desiredCam, Math.min(1, dt * 6.5))
       camTarget.lerp(desiredTarget, Math.min(1, dt * 9.0))
       camera.position.copy(camPos)
@@ -884,23 +935,28 @@ async function init() {
     } else if (cameraMode === 'hood') {
       camera.position.set(
         vehicle.x + fwdX * activeVehicle.hoodCamForward - Math.cos(vehicle.yaw) * 0.25,
-        activeVehicle.hoodCamHeight,
+        activeVehicle.hoodCamHeight + vehicleElev,
         vehicle.z + fwdZ * activeVehicle.hoodCamForward + Math.sin(vehicle.yaw) * 0.25
       )
-      camera.lookAt(vehicle.x + fwdX * 26, activeVehicle.hoodCamHeight - 0.35, vehicle.z + fwdZ * 26)
+      camera.lookAt(vehicle.x + fwdX * 26, activeVehicle.hoodCamHeight - 0.35 + vehicleElev, vehicle.z + fwdZ * 26)
       camPos.copy(camera.position)
     } else {
       // Free aerial orbit view around the truck
       desiredCam.set(
         vehicle.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist,
-        Math.max(4, Math.sin(orbitPitch) * orbitDist),
+        Math.max(4, Math.sin(orbitPitch) * orbitDist) + vehicleElev,
         vehicle.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist
       )
-      desiredTarget.set(vehicle.x, 3.0, vehicle.z)
+      desiredTarget.set(vehicle.x, 3.0 + vehicleElev, vehicle.z)
       camPos.lerp(desiredCam, Math.min(1, dt * 8))
       camTarget.lerp(desiredTarget, Math.min(1, dt * 10))
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
+    }
+
+    if (debugFly) {
+      camera.position.set(debugFly.x, debugFly.y, debugFly.z)
+      camera.lookAt(debugFly.tx, debugFly.ty, debugFly.tz)
     }
 
     // Update HUD readouts & live minimap
