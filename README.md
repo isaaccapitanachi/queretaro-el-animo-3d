@@ -1,6 +1,6 @@
 # Querétaro 3D · El Ánimo
 
-**[Abrir demo en vivo en Vercel ↗](https://queretaro-el-animo-3d.vercel.app/)**
+**[Abrir demo en vivo en Vercel ↗](https://queretaro-en-3d.vercel.app/)**
 
 Recorrido web interactivo en 3D por **Santiago de Querétaro** (Calzada de los Arcos, Blvd. Bernardo Quintana, Glorieta de El Tanque, Alameda Hidalgo, Centro Cultural Manuel Gómez Morín y el Centro Histórico) a bordo de la icónica camioneta amarilla de **Pedro González Quiroz («El Ánimo»)**, un **Nissan March 2013** o un autobús **QroBus**.
 
