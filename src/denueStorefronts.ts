@@ -283,7 +283,10 @@ function pushBox(
   pushQuad(pos, norm, uv, col, p(-hw, hh, hd), p(hw, hh, hd), p(hw, hh, -hd), p(-hw, hh, -hd), nU, 0, 0, 1, 1, rgb)
 }
 
-export function buildDenueStorefronts(data: DenueData): DenueWorld {
+export function buildDenueStorefronts(
+  data: DenueData,
+  sampleY: (x: number, z: number) => number = () => 0
+): DenueWorld {
   const group = new THREE.Group()
   const signMaterials: THREE.MeshStandardMaterial[] = []
 
@@ -356,7 +359,8 @@ export function buildDenueStorefronts(data: DenueData): DenueWorld {
       const signH = Math.min(1.52, Math.max(1.04, signW * 0.24))
       const hw = signW * 0.5
       const hh = signH * 0.5
-      const sy = store.y
+      const gy = sampleY(store.x, store.z)
+      const sy = store.y + gy
 
       // UV coordinates (CanvasTexture flipY = true, so top of canvas = v = 1)
       const u0 = (px + 1.5) / diffCanvas.width
@@ -410,13 +414,16 @@ export function buildDenueStorefronts(data: DenueData): DenueWorld {
       }
 
       // Warm cozy shopfront doorway / window light spill for open evening & night stores
-      if (pal.litAtNight && sy > 2.7) {
+      // Extended -0.5m downward below gy so doorways never float above sidewalk slopes
+      if (pal.litAtNight && store.y > 2.7) {
         const winW = Math.min(2.6, signW * 0.56)
         const whw = winW * 0.5
-        const gBL = toWorld(store.x, store.z, cosR, sinR, -whw, 0.24, 0.09)
-        const gBR = toWorld(store.x, store.z, cosR, sinR, whw, 0.24, 0.09)
-        const gTR = toWorld(store.x, store.z, cosR, sinR, whw, Math.min(2.25, sy - hh - 0.55), 0.09)
-        const gTL = toWorld(store.x, store.z, cosR, sinR, -whw, Math.min(2.25, sy - hh - 0.55), 0.09)
+        const gBottom = gy - 0.5
+        const gTop = gy + Math.min(2.25, store.y - hh - 0.55)
+        const gBL = toWorld(store.x, store.z, cosR, sinR, -whw, gBottom, 0.09)
+        const gBR = toWorld(store.x, store.z, cosR, sinR, whw, gBottom, 0.09)
+        const gTR = toWorld(store.x, store.z, cosR, sinR, whw, gTop, 0.09)
+        const gTL = toWorld(store.x, store.z, cosR, sinR, -whw, gTop, 0.09)
         const warmTint: [number, number, number] =
           store.c === 'farmacia' ? [0.85, 0.94, 0.98] : store.c === 'bar' ? [1.0, 0.68, 0.36] : [1.0, 0.82, 0.52]
         pushQuad(glowPos, glowNorm, glowUv, glowCol, gBL, gBR, gTR, gTL, nOut, 0, 0, 1, 1, warmTint)
@@ -429,16 +436,16 @@ export function buildDenueStorefronts(data: DenueData): DenueWorld {
         const whitePlastic: [number, number, number] = [0.92, 0.90, 0.87]
         const cocaRed: [number, number, number] = [0.78, 0.14, 0.16]
         // Chair seat + backrest + red logo stripe + 4 thin legs
-        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX, 0.44, chairZ, 0.48, 0.06, 0.46, whitePlastic)
-        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX, 0.72, chairZ - 0.20, 0.46, 0.50, 0.06, whitePlastic)
-        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX, 0.78, chairZ - 0.16, 0.36, 0.14, 0.03, cocaRed)
+        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX, gy + 0.44, chairZ, 0.48, 0.06, 0.46, whitePlastic)
+        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX, gy + 0.72, chairZ - 0.20, 0.46, 0.50, 0.06, whitePlastic)
+        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX, gy + 0.78, chairZ - 0.16, 0.36, 0.14, 0.03, cocaRed)
         for (const lx of [-0.19, 0.19]) {
           for (const lz of [-0.18, 0.18]) {
-            pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX + lx, 0.22, chairZ + lz, 0.05, 0.44, 0.05, whitePlastic)
+            pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX + lx, gy + 0.22, chairZ + lz, 0.05, 0.44, 0.05, whitePlastic)
           }
         }
         // Red plastic soda crate tucked beside the chair
-        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX - 0.56, 0.17, chairZ - 0.08, 0.42, 0.34, 0.34, cocaRed)
+        pushBox(propPos, propNorm, null, propCol, store.x, store.z, cosR, sinR, chairX - 0.56, gy + 0.17, chairZ - 0.08, 0.42, 0.34, 0.34, cocaRed)
       }
     })
 

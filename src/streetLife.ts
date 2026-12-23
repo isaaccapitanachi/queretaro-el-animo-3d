@@ -27,6 +27,7 @@ interface StreetPedestrian {
 
 interface PlacedPole {
   x: number
+  y: number
   z: number
   yaw: number
   dirX: number
@@ -630,7 +631,8 @@ function makeWarmGlowTexture(): THREE.CanvasTexture {
 /** Builds CFE/Telmex concrete utility poles + sagging catenary cables across target zones */
 function buildUtilityPolesAndCables(
   data: CityData,
-  checker: CitySpatialChecker
+  checker: CitySpatialChecker,
+  sampleY: (x: number, z: number) => number
 ): THREE.Group {
   const group = new THREE.Group()
   group.name = 'streetlife-utility-poles'
@@ -727,6 +729,7 @@ function buildUtilityPolesAndCables(
 
         const curPole: PlacedPole = {
           x: px,
+          y: sampleY(px, pz),
           z: pz,
           yaw,
           dirX,
@@ -753,8 +756,8 @@ function buildUtilityPolesAndCables(
               // 2 upper primary power wires on crossarm ends
               for (const armOff of [-0.72, 0.72]) {
                 cableBatch.pushCatenary(
-                  [prevPole.x + prevPole.nx * armOff, 7.62, prevPole.z + prevPole.nz * armOff],
-                  [curPole.x + curPole.nx * armOff, 7.62, curPole.z + curPole.nz * armOff],
+                  [prevPole.x + prevPole.nx * armOff, prevPole.y + 7.62, prevPole.z + prevPole.nz * armOff],
+                  [curPole.x + curPole.nx * armOff, curPole.y + 7.62, curPole.z + curPole.nz * armOff],
                   sagMain,
                   0.045,
                   6
@@ -762,8 +765,8 @@ function buildUtilityPolesAndCables(
               }
               // 1 thicker Telmex/fiber bundle lower on pole
               cableBatch.pushCatenary(
-                [prevPole.x + prevPole.nx * 0.12, 5.45, prevPole.z + prevPole.nz * 0.12],
-                [curPole.x + curPole.nx * 0.12, 5.45, curPole.z + curPole.nz * 0.12],
+                [prevPole.x + prevPole.nx * 0.12, prevPole.y + 5.45, prevPole.z + prevPole.nz * 0.12],
+                [curPole.x + curPole.nx * 0.12, curPole.y + 5.45, curPole.z + curPole.nz * 0.12],
                 sagLow,
                 0.068,
                 6
@@ -784,31 +787,31 @@ function buildUtilityPolesAndCables(
     const toneShift = ((i * 37) % 11) * 0.012 - 0.06
     const poleRgb: [number, number, number] = [0.76 + toneShift, 0.73 + toneShift, 0.69 + toneShift]
 
-    // Tapered octagonal concrete CFE pole (8.1m tall) + base concrete plinth collar
-    poleBatch.pushPrism(p.x, 0.0, 0.35, p.z, 0.21, 0.19, 6, p.yaw, [0.58, 0.55, 0.52])
-    poleBatch.pushPrism(p.x, 0.0, 8.15, p.z, 0.16, 0.105, 6, p.yaw, poleRgb)
+    // Tapered octagonal concrete CFE pole (8.1m tall) + base concrete plinth collar (embedded -0.4m into slope)
+    poleBatch.pushPrism(p.x, p.y - 0.4, p.y + 0.35, p.z, 0.21, 0.19, 6, p.yaw, [0.58, 0.55, 0.52])
+    poleBatch.pushPrism(p.x, p.y - 0.4, p.y + 8.15, p.z, 0.16, 0.105, 6, p.yaw, poleRgb)
 
     // Upper concrete/steel cruceta (crossarm perpendicular to road)
-    poleBatch.pushBox(0, 7.55, 0, 1.85, 0.12, 0.11, cosY, sinY, p.x, p.z, [0.56, 0.54, 0.51])
+    poleBatch.pushBox(0, p.y + 7.55, 0, 1.85, 0.12, 0.11, cosY, sinY, p.x, p.z, [0.56, 0.54, 0.51])
 
     // Diagonal steel braces under crossarm
-    fixtureBatch.pushBox(-0.32, 7.26, 0, 0.05, 0.55, 0.05, cosY, sinY, p.x, p.z, [0.22, 0.23, 0.25])
-    fixtureBatch.pushBox(0.32, 7.26, 0, 0.05, 0.55, 0.05, cosY, sinY, p.x, p.z, [0.22, 0.23, 0.25])
+    fixtureBatch.pushBox(-0.32, p.y + 7.26, 0, 0.05, 0.55, 0.05, cosY, sinY, p.x, p.z, [0.22, 0.23, 0.25])
+    fixtureBatch.pushBox(0.32, p.y + 7.26, 0, 0.05, 0.55, 0.05, cosY, sinY, p.x, p.z, [0.22, 0.23, 0.25])
 
     // 3 ceramic insulators atop crossarm
     for (const ix of [-0.72, 0, 0.72]) {
-      fixtureBatch.pushBox(ix, 7.68, 0, 0.11, 0.18, 0.11, cosY, sinY, p.x, p.z, [0.68, 0.76, 0.80])
+      fixtureBatch.pushBox(ix, p.y + 7.68, 0, 0.11, 0.18, 0.11, cosY, sinY, p.x, p.z, [0.68, 0.76, 0.80])
     }
 
     // Telmex dark junction collar / coiled slack box around y = 5.45m (aligned with p.nx/p.nz cable side)
-    fixtureBatch.pushBox(-0.16 * p.sideSign, 5.42, 0, 0.22, 0.32, 0.16, cosY, sinY, p.x, p.z, [0.16, 0.17, 0.19])
+    fixtureBatch.pushBox(-0.16 * p.sideSign, p.y + 5.42, 0, 0.22, 0.32, 0.16, cosY, sinY, p.x, p.z, [0.16, 0.17, 0.19])
 
     // Occasional cylindrical CFE distribution transformer near corners
     if (p.hasTransformer) {
       fixtureBatch.pushPrism(
         p.x + p.nx * 0.42,
-        5.85,
-        6.78,
+        p.y + 5.85,
+        p.y + 6.78,
         p.z + p.nz * 0.42,
         0.27,
         0.27,
@@ -816,7 +819,7 @@ function buildUtilityPolesAndCables(
         p.yaw,
         [0.36, 0.39, 0.41]
       )
-      fixtureBatch.pushBox(-0.22 * p.sideSign, 6.3, 0, 0.32, 0.08, 0.1, cosY, sinY, p.x, p.z, [0.2, 0.21, 0.22])
+      fixtureBatch.pushBox(-0.22 * p.sideSign, p.y + 6.3, 0, 0.32, 0.08, 0.1, cosY, sinY, p.x, p.z, [0.2, 0.21, 0.22])
     }
   }
 
@@ -868,7 +871,8 @@ function buildUtilityPolesAndCables(
 /** Builds colorful Mexican street stalls (puestos callejeros) with bulbs & warm night light pools */
 function buildStreetStalls(
   data: CityData,
-  checker: CitySpatialChecker
+  checker: CitySpatialChecker,
+  sampleY: (x: number, z: number) => number
 ): {
   group: THREE.Group
   bulbMat: THREE.MeshStandardMaterial
@@ -976,16 +980,16 @@ function buildStreetStalls(
     const s = accepted[i]
     const cosY = Math.cos(s.yaw)
     const sinY = Math.sin(s.yaw)
-    const groundY = 0.085
+    const groundY = sampleY(s.x, s.z) + 0.085
     const baseCol: [number, number, number] = [0.22, 0.23, 0.25]
 
-    // Stall frame (2.9m wide x 1.65m deep)
+    // Stall frame (2.9m wide x 1.65m deep), legs embedded -0.35m for sloped plazas
     const hw = 1.42
     const hd = 0.8
     for (const lx of [-hw, hw]) {
       for (const lz of [-hd, hd]) {
         const legH = lz < 0 ? 2.48 : 2.26
-        metalBatch.pushBox(lx, groundY + legH * 0.5, lz, 0.06, legH, 0.06, cosY, sinY, s.x, s.z, baseCol)
+        metalBatch.pushBox(lx, groundY + (legH - 0.35) * 0.5, lz, 0.06, legH + 0.35, 0.06, cosY, sinY, s.x, s.z, baseCol)
       }
     }
 
@@ -996,7 +1000,7 @@ function buildStreetStalls(
           : s.kind === 'flores' ? [0.22, 0.52, 0.34]
             : s.kind === 'tamales' ? [0.76, 0.34, 0.16]
               : [0.18, 0.36, 0.64]
-    counterBatch.pushBox(0, groundY + 0.48, 0.05, 2.72, 0.92, 1.15, cosY, sinY, s.x, s.z, apronColor)
+    counterBatch.pushBox(0, groundY + 0.36, 0.05, 2.72, 1.16, 1.15, cosY, sinY, s.x, s.z, apronColor)
     counterBatch.pushBox(0, groundY + 0.97, 0.1, 2.86, 0.08, 1.32, cosY, sinY, s.x, s.z, [0.86, 0.82, 0.76])
 
     // Tiny props on counter (steamer pot / flower buckets / newspaper stack)
@@ -1102,11 +1106,12 @@ function buildStreetStalls(
 
     // Soft additive warm ground light pool under stall (upward +Y normal; toggled off during day)
     const gs = 3.6
+    const gyPool = groundY + 0.013
     glowBatch.pushQuad(
-      xf(-gs, 0.098, -gs + 0.6),
-      xf(-gs, 0.098, gs + 0.6),
-      xf(gs, 0.098, gs + 0.6),
-      xf(gs, 0.098, -gs + 0.6),
+      xf(-gs, gyPool, -gs + 0.6),
+      xf(-gs, gyPool, gs + 0.6),
+      xf(gs, gyPool, gs + 0.6),
+      xf(gs, gyPool, -gs + 0.6),
       0,
       0,
       1,
@@ -1197,7 +1202,8 @@ function buildStreetStalls(
 /** Builds overhead papel picado banners & festoon string lights above Centro pedestrian streets */
 function buildPapelPicadoAndFestoons(
   data: CityData,
-  checker: CitySpatialChecker
+  checker: CitySpatialChecker,
+  sampleY: (x: number, z: number) => number
 ): {
   group: THREE.Group
   festoonBulbMat: THREE.MeshStandardMaterial
@@ -1250,18 +1256,24 @@ function buildPapelPicadoAndFestoons(
         const cz = a[1] + dirZ * d
         if (isInBQExclusion(cx, cz)) continue
 
-        // High anchor clearance (anchors at 6.15m, max sag 0.46m, flag height 0.44m => lowest tip 5.25m >= 5.2m)
+        // High anchor clearance (anchors at +6.15m above terrain, max sag 0.46m, flag height 0.44m => lowest tip 5.25m >= 5.2m)
         const anchorY = 6.15
         const sag = 0.46
-        const pL: [number, number, number] = [cx - px * spanHalf, anchorY, cz - pz * spanHalf]
-        const pR: [number, number, number] = [cx + px * spanHalf, anchorY, cz + pz * spanHalf]
+        const lx = cx - px * spanHalf
+        const lz = cz - pz * spanHalf
+        const rx = cx + px * spanHalf
+        const rz = cz + pz * spanHalf
+        const yLG = sampleY(lx, lz)
+        const yRG = sampleY(rx, rz)
+        const pL: [number, number, number] = [lx, yLG + anchorY, lz]
+        const pR: [number, number, number] = [rx, yRG + anchorY, rz]
         cordBatch.pushCatenary(pL, pR, sag, 0.036, 6)
 
         // Anchor slim dark wrought-iron support posts whenever an end sits out on open plaza (zero floating lines!)
-        for (const endPt of [pL, pR]) {
+        for (const [endPt, endG] of [[pL, yLG], [pR, yRG]] as const) {
           if (checker.clearOfBuildings(endPt[0], endPt[2], 1.6)) {
-            postBatch.pushPrism(endPt[0], 0.0, anchorY + 0.14, endPt[2], 0.095, 0.065, 6, 0, [0.16, 0.17, 0.19])
-            postBatch.pushPrism(endPt[0], 0.0, 0.42, endPt[2], 0.15, 0.12, 6, 0, [0.22, 0.21, 0.20])
+            postBatch.pushPrism(endPt[0], endG - 0.35, endPt[1] + 0.14, endPt[2], 0.095, 0.065, 6, 0, [0.16, 0.17, 0.19])
+            postBatch.pushPrism(endPt[0], endG - 0.35, endG + 0.42, endPt[2], 0.15, 0.12, 6, 0, [0.22, 0.21, 0.20])
           }
         }
 
@@ -1271,8 +1283,8 @@ function buildPapelPicadoAndFestoons(
           for (let f = 0; f < flags; f++) {
             const t0 = 0.06 + (f / flags) * 0.88
             const t1 = t0 + 0.088
-            const y0 = anchorY - 4 * t0 * (1 - t0) * sag
-            const y1 = anchorY - 4 * t1 * (1 - t1) * sag
+            const y0 = pL[1] + (pR[1] - pL[1]) * t0 - 4 * t0 * (1 - t0) * sag
+            const y1 = pL[1] + (pR[1] - pL[1]) * t1 - 4 * t1 * (1 - t1) * sag
             const x0 = pL[0] + (pR[0] - pL[0]) * t0
             const z0 = pL[2] + (pR[2] - pL[2]) * t0
             const x1 = pL[0] + (pR[0] - pL[0]) * t1
@@ -1300,7 +1312,7 @@ function buildPapelPicadoAndFestoons(
             const t = 0.1 + (bi / (bulbs - 1)) * 0.8
             const bx = pL[0] + (pR[0] - pL[0]) * t
             const bz = pL[2] + (pR[2] - pL[2]) * t
-            const by = anchorY - 4 * t * (1 - t) * sag - 0.11
+            const by = pL[1] + (pR[1] - pL[1]) * t - 4 * t * (1 - t) * sag - 0.11
             bulbBatch.pushBox(0, by, 0, 0.14, 0.18, 0.14, cosY, sinY, bx, bz)
           }
         }
@@ -1367,7 +1379,8 @@ function buildPapelPicadoAndFestoons(
 /** Instanced strolling pedestrians strictly on verified plazas & pedestrian walkways */
 function buildInstancedPedestrians(
   data: CityData,
-  checker: CitySpatialChecker
+  checker: CitySpatialChecker,
+  sampleY: (x: number, z: number) => number
 ): {
   group: THREE.Group
   update: (dt: number, timeSec: number) => void
@@ -1511,7 +1524,7 @@ function buildInstancedPedestrians(
       const sinY = Math.sin(yaw)
       const bob = Math.abs(Math.sin(timeSec * 6.2 + p.phase)) * 0.03
       const swing = Math.sin(timeSec * 6.2 + p.phase) * 0.42
-      const baseY = p.baseY + bob
+      const baseY = p.baseY + sampleY(px, pz) + bob
 
       quat.setFromAxisAngle(yAxis, yaw)
 
@@ -1573,22 +1586,25 @@ function buildInstancedPedestrians(
  * - Overhead papel picado & festoon string lights over Centro pedestrian andadores (y >= 5.2m)
  * - Additional instanced pedestrians strolling on verified plazas & walkways
  */
-export function buildStreetLife(data: CityData): StreetLifeWorld {
+export function buildStreetLife(
+  data: CityData,
+  sampleY: (x: number, z: number) => number = () => 0
+): StreetLifeWorld {
   const group = new THREE.Group()
   group.name = 'street-life-world'
 
   const checker = new CitySpatialChecker(data)
 
-  const polesGroup = buildUtilityPolesAndCables(data, checker)
+  const polesGroup = buildUtilityPolesAndCables(data, checker, sampleY)
   group.add(polesGroup)
 
-  const stalls = buildStreetStalls(data, checker)
+  const stalls = buildStreetStalls(data, checker, sampleY)
   group.add(stalls.group)
 
-  const overhead = buildPapelPicadoAndFestoons(data, checker)
+  const overhead = buildPapelPicadoAndFestoons(data, checker, sampleY)
   group.add(overhead.group)
 
-  const walkers = buildInstancedPedestrians(data, checker)
+  const walkers = buildInstancedPedestrians(data, checker, sampleY)
   group.add(walkers.group)
 
   let lastMode: TimeOfDay | null = null

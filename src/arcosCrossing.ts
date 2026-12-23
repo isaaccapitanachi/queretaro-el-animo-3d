@@ -152,34 +152,198 @@ export function getBQHoleWorldCorners(): Vec2[] {
   return HOLE_POLY.map(([p, q]) => bqUnloc(p, q))
 }
 
-/** Full city ground plane with the BQ trench cut out */
-export function createGroundGeometryWithBQHole(): THREE.BufferGeometry {
+/**
+ * Full city ground mesh with the BQ trench cut out and optional real DEM relief.
+ * - Inner DEM grid (`X: -1600..1920`, `Z: -1000..1120`, 45×29 matching `queretaro_dem.json`)
+ *   displaced by `sampleY(x, z)`.
+ * - Grid cells overlapping `HOLE_POLY` are replaced by an exact flat `ShapeGeometry` patch
+ *   at `y = 0.0` (guaranteed watertight since the DEM flat apron zeros every boundary node).
+ * - Outer apron extends cleanly from the DEM border edges out to `S = 3800`.
+ */
+export function createGroundGeometryWithBQHole(
+  sampleY: (x: number, z: number) => number = () => 0
+): THREE.BufferGeometry {
   const S = 3800
-  const shape = new THREE.Shape()
-  shape.moveTo(-S, -S)
-  shape.lineTo(S, -S)
-  shape.lineTo(S, S)
-  shape.lineTo(-S, S)
-  shape.closePath()
+  const xMin = -1600
+  const xMax = 1920
+  const zMin = -1000
+  const zMax = 1120
+  const nx = 45
+  const nz = 29
+  const dx = (xMax - xMin) / (nx - 1) // 80.0 m
+  const dz = (zMax - zMin) / (nz - 1) // 75.714 m
+
+  const holeCorners = getBQHoleWorldCorners()
+  let hMinX = Infinity, hMaxX = -Infinity, hMinZ = Infinity, hMaxZ = -Infinity
+  for (const [hx, hz] of holeCorners) {
+    hMinX = Math.min(hMinX, hx)
+    hMaxX = Math.max(hMaxX, hx)
+    hMinZ = Math.min(hMinZ, hz)
+    hMaxZ = Math.max(hMaxZ, hz)
+  }
+
+  // Integer cell range completely enclosing the BQ hole polygon (with zeroed border nodes)
+  const holeIx0 = Math.max(0, Math.floor((hMinX - xMin) / dx))
+  const holeIx1 = Math.min(nx - 2, Math.floor((hMaxX - xMin) / dx))
+  const holeIz0 = Math.max(0, Math.floor((hMinZ - zMin) / dz))
+  const holeIz1 = Math.min(nz - 2, Math.floor((hMaxZ - zMin) / dz))
+
+  const positions: number[] = []
+  const uvs: number[] = []
+
+  const pushTri = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz)
+    uvs.push(
+      (ax + S) / (2 * S), (az + S) / (2 * S),
+      (bx + S) / (2 * S), (bz + S) / (2 * S),
+      (cx + S) / (2 * S), (cz + S) / (2 * S)
+    )
+  }
+
+  const pushQuad = (
+    x0: number, z0: number, y00: number,
+    x1: number, z1: number, y10: number,
+    y01: number, y11: number
+  ) => {
+    // Winding gives +Y upward normal: (0,0,dz) x (dx,0,dz) = (0, +dx*dz, 0)
+    pushTri(x0, y00, z0, x0, y01, z1, x1, y11, z1)
+    pushTri(x0, y00, z0, x1, y11, z1, x1, y10, z0)
+  }
+
+  // Subdivide each DEM cell 3x3 (~26m triangles) and sink terrain smoothly by 0.22m outside
+  // the flat BQ patch so convex hills/apron knees NEVER poke above road ribbons or sidewalks.
+  const SUB = 3
+  const subNx = (nx - 1) * SUB + 1
+  const subNz = (nz - 1) * SUB + 1
+  const sdx = (xMax - xMin) / (subNx - 1)
+  const sdz = (zMax - zMin) / (subNz - 1)
+
+  const sHoleIx0 = holeIx0 * SUB
+  const sHoleIx1 = (holeIx1 + 1) * SUB - 1
+  const sHoleIz0 = holeIz0 * SUB
+  const sHoleIz1 = (holeIz1 + 1) * SUB - 1
+
+  const px0 = xMin + holeIx0 * dx
+  const px1 = xMin + (holeIx1 + 1) * dx
+  const pz0 = zMin + holeIz0 * dz
+  const pz1 = zMin + (holeIz1 + 1) * dz
+
+  const groundSink = (x: number, z: number): number => {
+    const ddx = Math.max(px0 - x, 0, x - px1)
+    const ddz = Math.max(pz0 - z, 0, z - pz1)
+    const d = Math.hypot(ddx, ddz)
+    if (d <= 0) return 0
+    if (d >= 35) return 0.22
+    return 0.22 * (d / 35)
+  }
+
+  const gridY = new Float32Array(subNx * subNz)
+  for (let iz = 0; iz < subNz; iz++) {
+    const z = zMin + iz * sdz
+    for (let ix = 0; ix < subNx; ix++) {
+      const x = xMin + ix * sdx
+      gridY[iz * subNx + ix] = sampleY(x, z) - groundSink(x, z)
+    }
+  }
+
+  // 1. Interior DEM terrain cells (skipping only the rectangular patch replaced by BQ hole geometry)
+  for (let iz = 0; iz < subNz - 1; iz++) {
+    const z0 = zMin + iz * sdz
+    const z1 = z0 + sdz
+    for (let ix = 0; ix < subNx - 1; ix++) {
+      if (ix >= sHoleIx0 && ix <= sHoleIx1 && iz >= sHoleIz0 && iz <= sHoleIz1) continue
+      const x0 = xMin + ix * sdx
+      const x1 = x0 + sdx
+      pushQuad(
+        x0, z0, gridY[iz * subNx + ix],
+        x1, z1, gridY[iz * subNx + ix + 1],
+        gridY[(iz + 1) * subNx + ix],
+        gridY[(iz + 1) * subNx + ix + 1]
+      )
+    }
+  }
+
+  // 2. Watertight BQ hole patch covering the skipped cell rectangle at y = 0.0
+  const patchShape = new THREE.Shape()
+  // Shape XY before rotateX(-PI/2): shape Y maps to world -Z
+  patchShape.moveTo(px0, -pz0)
+  patchShape.lineTo(px1, -pz0)
+  patchShape.lineTo(px1, -pz1)
+  patchShape.lineTo(px0, -pz1)
+  patchShape.closePath()
 
   const hole = new THREE.Path()
-  getBQHoleWorldCorners().forEach(([x, z], i) => {
-    // Shape lives in XY before rotateX(-PI/2); shape Y maps to world -Z
+  holeCorners.forEach(([x, z], i) => {
     if (i === 0) hole.moveTo(x, -z)
     else hole.lineTo(x, -z)
   })
   hole.closePath()
-  shape.holes.push(hole)
+  patchShape.holes.push(hole)
 
-  const geo = new THREE.ShapeGeometry(shape)
-  geo.rotateX(-Math.PI / 2)
-  const pos = geo.attributes.position
-  const uv = new Float32Array(pos.count * 2)
-  for (let i = 0; i < pos.count; i++) {
-    uv[i * 2] = (pos.getX(i) + S) / (2 * S)
-    uv[i * 2 + 1] = (pos.getZ(i) + S) / (2 * S)
+  const patchGeo = new THREE.ShapeGeometry(patchShape)
+  patchGeo.rotateX(-Math.PI / 2)
+  const patchPos = patchGeo.attributes.position
+  const patchIdx = patchGeo.index
+  if (patchIdx) {
+    for (let i = 0; i < patchIdx.count; i += 3) {
+      const a = patchIdx.getX(i)
+      const b = patchIdx.getX(i + 1)
+      const c = patchIdx.getX(i + 2)
+      pushTri(
+        patchPos.getX(a), 0, patchPos.getZ(a),
+        patchPos.getX(b), 0, patchPos.getZ(b),
+        patchPos.getX(c), 0, patchPos.getZ(c)
+      )
+    }
+  } else {
+    for (let i = 0; i < patchPos.count; i += 3) {
+      pushTri(
+        patchPos.getX(i), 0, patchPos.getZ(i),
+        patchPos.getX(i + 1), 0, patchPos.getZ(i + 1),
+        patchPos.getX(i + 2), 0, patchPos.getZ(i + 2)
+      )
+    }
   }
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  patchGeo.dispose()
+
+  // 3. Outer horizon skirts extending each DEM border edge cleanly out to [-S, S]
+  for (let ix = 0; ix < subNx - 1; ix++) {
+    const x0 = xMin + ix * sdx
+    const x1 = x0 + sdx
+    // North edge (zMin -> -S)
+    const yn0 = gridY[ix]
+    const yn1 = gridY[ix + 1]
+    pushQuad(x0, -S, yn0, x1, zMin, yn1, yn0, yn1)
+    // South edge (zMax -> S)
+    const ys0 = gridY[(subNz - 1) * subNx + ix]
+    const ys1 = gridY[(subNz - 1) * subNx + ix + 1]
+    pushQuad(x0, zMax, ys0, x1, S, ys1, ys0, ys1)
+  }
+  for (let iz = 0; iz < subNz - 1; iz++) {
+    const z0 = zMin + iz * sdz
+    const z1 = z0 + sdz
+    // West edge (-S -> xMin)
+    const yw0 = gridY[iz * subNx]
+    const yw1 = gridY[(iz + 1) * subNx]
+    pushQuad(-S, z0, yw0, xMin, z1, yw0, yw1, yw1)
+    // East edge (xMax -> S)
+    const ye0 = gridY[iz * subNx + (subNx - 1)]
+    const ye1 = gridY[(iz + 1) * subNx + (subNx - 1)]
+    pushQuad(xMax, z0, ye0, S, z1, ye0, ye1, ye1)
+  }
+  // 4 outer corners
+  pushQuad(-S, -S, gridY[0], xMin, zMin, gridY[0], gridY[0], gridY[0])
+  pushQuad(xMax, -S, gridY[subNx - 1], S, zMin, gridY[subNx - 1], gridY[subNx - 1], gridY[subNx - 1])
+  pushQuad(-S, zMax, gridY[(subNz - 1) * subNx], xMin, S, gridY[(subNz - 1) * subNx], gridY[(subNz - 1) * subNx], gridY[(subNz - 1) * subNx])
+  pushQuad(xMax, zMax, gridY[subNz * subNx - 1], S, S, gridY[subNz * subNx - 1], gridY[subNz * subNx - 1], gridY[subNz * subNx - 1])
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.computeVertexNormals()
   return geo
 }

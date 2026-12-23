@@ -548,13 +548,16 @@ function buildArcosCorridorProps(
   uz: number,
   nx: number,
   nz: number,
-  rotAlong: number
+  rotAlong: number,
+  sampleY: (x: number, z: number) => number
 ): THREE.Group {
   const group = new THREE.Group()
 
   const placeAt = (along: number, perp: number, yawExtra = 0): THREE.Group => {
+    const wx = p1[0] + ux * along + nx * perp
+    const wz = p1[1] + uz * along + nz * perp
     const g = new THREE.Group()
-    g.position.set(p1[0] + ux * along + nx * perp, 0, p1[1] + uz * along + nz * perp)
+    g.position.set(wx, sampleY(wx, wz), wz)
     g.rotation.y = rotAlong + yawExtra
     group.add(g)
     return g
@@ -584,6 +587,26 @@ function buildArcosCorridorProps(
     ])
     box.position.set(0, h * 0.5, d * 0.5); box.castShadow = true; box.receiveShadow = true; g.add(box)
 
+    // Foundation skirt so wide storefronts stay grounded on Calzada de los Arcos slopes
+    const storeRot = rotAlong + yaw
+    const cosR = Math.cos(storeRot)
+    const sinR = Math.sin(storeRot)
+    const gx = g.position.x
+    const gz = g.position.z
+    const gy = g.position.y
+    let minCornerY = gy
+    for (const cx of [-w * 0.5, w * 0.5]) {
+      for (const cz of [0, d]) {
+        const cy = sampleY(gx + cx * cosR + cz * sinR, gz - cx * sinR + cz * cosR)
+        if (cy < minCornerY) minCornerY = cy
+      }
+    }
+    const skirtH = Math.max(1.4, gy - minCornerY + 0.5)
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(w, skirtH, d), wallMat)
+    skirt.position.set(0, -skirtH * 0.5, d * 0.5)
+    skirt.receiveShadow = true
+    g.add(skirt)
+
     if (opts?.awningColor !== undefined) {
       const aw = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.32, 2.2), new THREE.MeshStandardMaterial({ color: opts.awningColor }))
       aw.position.set(0, 3.3, -1.0); aw.rotation.x = 0.22; g.add(aw)
@@ -592,31 +615,31 @@ function buildArcosCorridorProps(
       const can = new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 0.16, 3.2), new THREE.MeshStandardMaterial({ color: 0xf4f2ee }))
       can.position.set(0, 3.35, -1.6); can.rotation.x = 0.08; g.add(can)
       for (let px = -w * 0.42; px <= w * 0.42; px += 3.6) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.35, 0.14), darkSteel); col.position.set(px, 1.67, -2.9); g.add(col)
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.55, 0.14), darkSteel); col.position.set(px, 1.07, -2.9); g.add(col)
       }
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 1.1, 0.18), darkSteel); rail.position.set(0, 0.55, -3.0); g.add(rail)
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 2.3, 0.18), darkSteel); rail.position.set(0, -0.05, -3.0); g.add(rail)
     }
     if (opts?.umbrellas) {
       const umbMat = new THREE.MeshStandardMaterial({ color: 0xd13838, roughness: 0.7 })
       for (const uxPos of [-3.4, 0, 3.4]) {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 6), darkSteel); pole.position.set(uxPos, 1.2, -1.7); g.add(pole)
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.2, 6), darkSteel); pole.position.set(uxPos, 0.8, -1.7); g.add(pole)
         const top = new THREE.Mesh(new THREE.ConeGeometry(1.45, 0.55, 8), umbMat); top.position.set(uxPos, 2.45, -1.7); g.add(top)
       }
     }
     if (opts?.bollards) {
       const yMat = new THREE.MeshStandardMaterial({ color: 0xf7c600 })
       for (let bx = -w * 0.45; bx <= w * 0.45; bx += 2.2) {
-        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.85, 6), darkSteel); b.position.set(bx, 0.42, -1.0); g.add(b)
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.65, 6), darkSteel); b.position.set(bx, 0.02, -1.0); g.add(b)
         const r = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.12, 6), yMat); r.position.set(bx, 0.72, -1.0); g.add(r)
       }
     }
     if (opts?.greenFence) {
       for (let fx = -w * 0.46; fx <= w * 0.46; fx += 0.9) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.65, 0.12), greenFenceMat); bar.position.set(fx, 0.82, -1.35); g.add(bar)
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.45, 0.12), greenFenceMat); bar.position.set(fx, 0.42, -1.35); g.add(bar)
       }
     }
     if (opts?.metalFence) {
-      const sheet = new THREE.Mesh(new THREE.BoxGeometry(w, 2.8, 0.2), fenceGreyMat); sheet.position.set(0, 1.4, -0.3); g.add(sheet)
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(w, 3.6, 0.2), fenceGreyMat); sheet.position.set(0, 1.0, -0.3); g.add(sheet)
     }
   }
 
@@ -789,7 +812,9 @@ function buildArcosCorridorProps(
   ]
   busStops.forEach(([along, perp, yaw], idx) => {
     const s = placeAt(along, perp, yaw)
-    s.add(new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.12, 2.2), concreteMat))
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.86, 2.2), concreteMat)
+    pad.position.y = -0.37
+    s.add(pad)
     for (const px of [-2.2, 0.8]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.55, 8), bronzeMat); post.position.set(px, 1.32, 0.72); s.add(post)
     }
@@ -811,7 +836,9 @@ function buildArcosCorridorProps(
   const bikeWheelGeo = new THREE.TorusGeometry(0.31, 0.035, 6, 14)
   for (const [along, perp, yaw] of [[572, -16.2, Math.PI], [352, 15.2, 0]] as [number, number, number][]) {
     const st = placeAt(along, perp, yaw)
-    st.add(new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.1, 1.9), concreteMat))
+    const bikePad = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.85, 1.9), concreteMat)
+    bikePad.position.y = -0.375
+    st.add(bikePad)
     const totem = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.25, 0.24), new THREE.MeshStandardMaterial({ color: 0x0d47a1 }))
     totem.position.set(-4.1, 1.15, 0); st.add(totem)
     for (let b = 0; b < 8; b++) {
@@ -836,22 +863,27 @@ function buildArcosCorridorProps(
   ]
   for (const [al, label] of arcSignals) {
     const cg = placeAt(al, 0, 0)
+    const cgX = cg.position.x
+    const cgZ = cg.position.z
+    const cgY = cg.position.y
+    const relY = (lx: number, lz: number, offset = 0) =>
+      sampleY(cgX + lx * ux + lz * nx, cgZ + lx * uz + lz * nz) + offset - cgY
     for (const lanePerp of [-10.0, 9.3]) {
       for (let s = -3.0; s <= 3.0; s += 1.0) {
         const stripe = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.45), whitePaint)
-        stripe.rotation.x = -Math.PI / 2; stripe.position.set(-7.5, 0.145, lanePerp + s); cg.add(stripe)
+        stripe.rotation.x = -Math.PI / 2; stripe.position.set(-7.5, relY(-7.5, lanePerp + s, 0.145), lanePerp + s); cg.add(stripe)
         const bikeStripe = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.65), greenBikePaint)
-        bikeStripe.rotation.x = -Math.PI / 2; bikeStripe.position.set(-10.4, 0.145, lanePerp + s); cg.add(bikeStripe)
+        bikeStripe.rotation.x = -Math.PI / 2; bikeStripe.position.set(-10.4, relY(-10.4, lanePerp + s, 0.145), lanePerp + s); cg.add(bikeStripe)
       }
     }
     if (al === 470) {
       for (let k = -24; k <= -12; k += 2.2) {
         const boya = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.1, 8), boyaMat)
-        boya.position.set(k, 0.16, 6.2); cg.add(boya)
+        boya.position.set(k, relY(k, 6.2, 0.16), 6.2); cg.add(boya)
       }
     }
     const tl = buildQueretaroTrafficLight(label, 7.6)
-    tl.position.set(-5.5, 0, 14.0)
+    tl.position.set(-5.5, relY(-5.5, 14.0, 0), 14.0)
     cg.add(tl)
   }
 
@@ -862,9 +894,28 @@ function buildArcosCorridorProps(
  * COMPLETE ALAMEDA PERIMETER + AV. CONSTITUYENTES + GÓMEZ MORÍN + ESTADIO OLÍMPICO + PASTEUR + CORREGIDORA + ZARAGOZA!
  * Directly faithful to user's 13-minute narrated tour (mov3 & mov4 + sheet_01..sheet_12)!
  */
-function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
+function buildAlamedaPerimeterAndGomezMorin(
+  sampleY: (x: number, z: number) => number
+): THREE.Group {
   const group = new THREE.Group()
   const rotC = 0.362 // Exact Constituyentes / Zaragoza / Alameda tilt
+  const cosC = Math.cos(rotC)
+  const sinC = Math.sin(rotC)
+
+  const addSkirt = (
+    parent: THREE.Group,
+    w: number,
+    d: number,
+    cx: number,
+    cz: number,
+    depth: number,
+    mat: THREE.Material
+  ) => {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(w, depth, d), mat)
+    skirt.position.set(cx, -depth * 0.5, cz)
+    skirt.receiveShadow = true
+    parent.add(skirt)
+  }
 
   const darkSteel = new THREE.MeshStandardMaterial({ color: 0x25282c, roughness: 0.5, metalness: 0.65 })
   const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x383430, roughness: 0.48, metalness: 0.55 })
@@ -877,7 +928,8 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
 
   // --- 1. ESTACIÓN QROBÚS ALAMEDA (sleek black glass BRT median station at -204.1, 706.6, sheet_01!) ---
   const brt = new THREE.Group()
-  brt.position.set(-204.1, 0, 706.6); brt.rotation.y = rotC
+  brt.position.set(-204.1, sampleY(-204.1, 706.6), 706.6); brt.rotation.y = rotC
+  addSkirt(brt, 54, 6.2, 0, 0, 1.6, stoneMat)
   const platform = new THREE.Mesh(new THREE.BoxGeometry(54, 0.9, 6.2), stoneMat)
   platform.position.y = 0.45; platform.receiveShadow = true; brt.add(platform)
   const yellowEdge = new THREE.Mesh(new THREE.BoxGeometry(54, 0.12, 0.32), new THREE.MeshStandardMaterial({ color: 0xf7c600 }))
@@ -901,7 +953,10 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
 
   // --- 2. CENTRO EDUCATIVO Y CULTURAL MANUEL GÓMEZ MORÍN + ESTADIO OLÍMPICO FLOODLIGHTS! ---
   const gm = new THREE.Group()
-  gm.position.set(-252, 0, 770); gm.rotation.y = rotC
+  const gmY = sampleY(-252, 770)
+  gm.position.set(-252, gmY, 770); gm.rotation.y = rotC
+  addSkirt(gm, 82, 24, 0, -18, 2.0, stoneMat)
+  addSkirt(gm, 62, 16, 0, 2, 2.0, darkSteel)
   const gmPlaza = new THREE.Mesh(new THREE.BoxGeometry(82, 0.22, 24), stoneMat)
   gmPlaza.position.set(0, 0.11, -18); gmPlaza.receiveShadow = true; gm.add(gmPlaza)
   for (let bx = -36; bx <= 36; bx += 4.5) {
@@ -934,22 +989,27 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
 
   // Estadio Olímpico tall stadium floodlight towers rising behind Gómez Morín (sheet_05!)
   for (const [fx, fz] of [[-52, 85], [32, 92], [-45, 145], [38, 150]]) {
+    const mwx = -252 + fx * cosC + fz * sinC
+    const mwz = 770 - fx * sinC + fz * cosC
+    const mdy = sampleY(mwx, mwz) - gmY
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.55, 34, 8), darkSteel)
-    mast.position.set(fx, 17, fz); gm.add(mast)
+    mast.position.set(fx, 17 + mdy, fz); gm.add(mast)
     const bank = new THREE.Mesh(
       new THREE.BoxGeometry(5.2, 2.4, 0.9),
       new THREE.MeshStandardMaterial({ color: 0xeef4fa, emissive: 0xfff5d6, emissiveIntensity: 0.45 })
     )
-    bank.position.set(fx, 34.5, fz); gm.add(bank)
+    bank.position.set(fx, 34.5 + mdy, fz); gm.add(bank)
   }
   group.add(gm)
 
   // --- 3. HOTEL MIRABEL (iconic white modernist hotel + bright RED-ORANGE vertical elevator tower at -355, 806 — sheet_06!) ---
   const mirabel = new THREE.Group()
-  mirabel.position.set(-355, 0, 806); mirabel.rotation.y = rotC
+  mirabel.position.set(-355, sampleY(-355, 806), 806); mirabel.rotation.y = rotC
   const mirWhite = new THREE.MeshStandardMaterial({ color: 0xedf0f2, roughness: 0.65 })
   const mirRed = new THREE.MeshStandardMaterial({ color: 0xd93822, roughness: 0.55 })
   const mirGlass = new THREE.MeshStandardMaterial({ color: 0x2a3b48, roughness: 0.2, metalness: 0.3 })
+  addSkirt(mirabel, 36, 18, 0, 0, 2.0, mirWhite)
+  addSkirt(mirabel, 5.6, 4.2, -3, -9.8, 2.0, mirRed)
 
   const mMain = new THREE.Mesh(new THREE.BoxGeometry(36, 23, 18), mirWhite)
   mMain.position.y = 11.5; mMain.castShadow = true; mirabel.add(mMain)
@@ -972,8 +1032,9 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
   // --- 4. HOTEL REAL ALAMEDA & HOTEL IMPALA ("HI") + LA MICHOACANA + PANADERÍA LECAROZ on Corregidora / Zaragoza! ---
   const makeNamedTower = (x: number, z: number, rot: number, w: number, h: number, d: number, col: number, title: string, bg: string, fg: string) => {
     const tg = new THREE.Group()
-    tg.position.set(x, 0, z); tg.rotation.y = rot
+    tg.position.set(x, sampleY(x, z), z); tg.rotation.y = rot
     const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.68 })
+    addSkirt(tg, w, d, 0, 0, 1.6, mat)
     const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
     box.position.y = h * 0.5; box.castShadow = true; tg.add(box)
     const signTex = makeSignTex(256, 96, (ctx, sw, sh) => {
@@ -996,7 +1057,7 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
   // --- 5. AV. CONSTITUYENTES × AV. LUIS PASTEUR: GREEN LATTICE TOWER STRICTLY ON THE SIDEWALK CORNER (NOT IN THE STREET!) ---
   const tower = new THREE.Group()
   // Placed strictly on the SW Gómez Morín × Pasteur sidewalk corner (-108, 690) — ZERO road intrusion!
-  tower.position.set(-108, 0, 690); tower.rotation.y = rotC
+  tower.position.set(-108, sampleY(-108, 690), 690); tower.rotation.y = rotC
   for (const sx of [-1.2, 1.2]) {
     for (const sz of [-0.5, 0.5]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 17.5, 0.28), greenTowerMat)
@@ -1019,9 +1080,9 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
 
   // --- 6. ESTATUA / FUENTE DE LOS CONCHEROS (NE Zaragoza × Pasteur Y-junction corner at -175, 344 — sheet_11 bottom-right!) ---
   const concheros = new THREE.Group()
-  concheros.position.set(-175, 0, 344)
-  const cPlaza = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.8, 0.22, 20), stoneMat)
-  cPlaza.position.y = 0.11; concheros.add(cPlaza)
+  concheros.position.set(-175, sampleY(-175, 344), 344)
+  const cPlaza = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.8, 1.42, 20), stoneMat)
+  cPlaza.position.y = -0.49; concheros.add(cPlaza)
   const cBasin = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.0, 1.0, 16), stoneMat)
   cBasin.position.y = 0.55; cBasin.castShadow = true; concheros.add(cBasin)
   const cWater = new THREE.Mesh(new THREE.CylinderGeometry(5.0, 5.0, 0.16, 16), waterMat)
@@ -1041,7 +1102,7 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
 
   // --- 7. PARADA "ALAMEDA B" ON AV. ZARAGOZA (sheet_11 bottom-left!) + CARRIL EXCLUSIVO BUS + POP-UP TENTS ---
   const zStop = new THREE.Group()
-  zStop.position.set(-252, 0, 378); zStop.rotation.y = rotC + Math.PI
+  zStop.position.set(-252, sampleY(-252, 378), 378); zStop.rotation.y = rotC + Math.PI
   const zRoof = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.16, 2.4), new THREE.MeshStandardMaterial({ color: 0x1b2620 }))
   zRoof.position.set(0, 2.75, 0); zStop.add(zRoof)
   const zSignTex = makeSignTex(384, 64, (ctx, w, h) => {
@@ -1054,20 +1115,43 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
   zSign.position.set(0, 3.15, 1.2); zStop.add(zSign)
   group.add(zStop)
 
-  // Orange SOLO BUS curb + Querétaro traffic signals at Corregidora & Pasteur + colorful pop-up tents on Alameda corner
-  const soloCurb = new THREE.Mesh(new THREE.BoxGeometry(275, 0.24, 0.55), orangeCurbMat)
-  soloCurb.position.set(-252, 0.12, 718); soloCurb.rotation.y = rotC; group.add(soloCurb)
+  // Orange SOLO BUS curb (split into pitched segments so it stays flush across 275 m of Constituyentes!)
+  const soloSegs = 20
+  const soloTotalLen = 275
+  const soloSegLen = soloTotalLen / soloSegs
+  for (let i = 0; i < soloSegs; i++) {
+    const l0 = -soloTotalLen * 0.5 + i * soloSegLen
+    const l1 = l0 + soloSegLen
+    const x0 = -252 + l0 * cosC
+    const z0 = 718 - l0 * sinC
+    const x1 = -252 + l1 * cosC
+    const z1 = 718 - l1 * sinC
+    const y0 = sampleY(x0, z0)
+    const y1 = sampleY(x1, z1)
+    const dy = y1 - y0
+    const segLen3d = Math.hypot(soloSegLen, dy)
+    const segGroup = new THREE.Group()
+    segGroup.position.set(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1))
+    segGroup.rotation.y = rotC
+    const curbSeg = new THREE.Mesh(new THREE.BoxGeometry(segLen3d + 0.08, 0.36, 0.55), orangeCurbMat)
+    curbSeg.position.y = 0.06
+    curbSeg.rotation.z = Math.atan2(dy, soloSegLen)
+    segGroup.add(curbSeg)
+    group.add(segGroup)
+  }
 
   const tlCorr = buildQueretaroTrafficLight('CORREGIDORA', 7.4)
-  tlCorr.position.set(-398, 0, 764); tlCorr.rotation.y = rotC; group.add(tlCorr)
+  tlCorr.position.set(-398, sampleY(-398, 764), 764); tlCorr.rotation.y = rotC; group.add(tlCorr)
   const tlPast = buildQueretaroTrafficLight('LUIS PASTEUR', 7.4)
-  tlPast.position.set(-106, 0, 668); tlPast.rotation.y = rotC; group.add(tlPast)
+  tlPast.position.set(-106, sampleY(-106, 668), 668); tlPast.rotation.y = rotC; group.add(tlPast)
 
   // Colorful pop-up canopies strictly inside Alameda / Gómez Morín plaza apron (NOT on the road!)
   const canopyCols = [0x1e60b8, 0xd93838, 0x2e9458, 0xf2b705]
   for (let i = 0; i < 4; i++) {
     const t = new THREE.Group()
-    t.position.set(-356 + i * 7.8, 0, 766 - i * 2.95)
+    const cx = -356 + i * 7.8
+    const cz = 766 - i * 2.95
+    t.position.set(cx, sampleY(cx, cz), cz)
     t.rotation.y = rotC
     const roof = new THREE.Mesh(new THREE.ConeGeometry(2.0, 0.8, 4), new THREE.MeshStandardMaterial({ color: canopyCols[i] }))
     roof.rotation.y = Math.PI / 4; roof.position.y = 2.55; t.add(roof)
@@ -1082,7 +1166,10 @@ function buildAlamedaPerimeterAndGomezMorin(): THREE.Group {
   return group
 }
 
-export function createLivingWorld(data: CityData): LivingWorld {
+export function createLivingWorld(
+  data: CityData,
+  sampleY: (x: number, z: number) => number = () => 0
+): LivingWorld {
   const group = new THREE.Group()
   const aq = data.landmarks.acueducto_line
   const p1 = aq[1]
@@ -1097,10 +1184,10 @@ export function createLivingWorld(data: CityData): LivingWorld {
   const rotAlong = -Math.atan2(uz, ux)
 
   // 1. Dense Calzada de los Arcos corridor + Detailed Explanada de Bernardo Quintana
-  group.add(buildArcosCorridorProps(p1, ux, uz, nx, nz, rotAlong))
+  group.add(buildArcosCorridorProps(p1, ux, uz, nx, nz, rotAlong, sampleY))
 
   // 2. Complete Alameda Hidalgo Perimeter + Constituyentes + Gómez Morín + Hotels + Los Concheros!
-  group.add(buildAlamedaPerimeterAndGomezMorin())
+  group.add(buildAlamedaPerimeterAndGomezMorin(sampleY))
 
   // 3. Live Querétaro Traffic with SOLID OBB COLLISIONS!
   const traffic: TrafficAgent[] = []
@@ -1124,10 +1211,14 @@ export function createLivingWorld(data: CityData): LivingWorld {
       else if (i % 6 === 4) kind = 'pickup'
 
       const built = buildTrafficVehicle(kind, carColors[i % carColors.length])
+      built.group.rotation.order = 'YXZ'
       built.group.rotation.y = yaw
+      const startDist = r * len
+      const initX = x0 + dirX * startDist
+      const initZ = z0 + dirZ * startDist
+      built.group.position.set(initX, trench ? bqTrafficElevation(initX, initZ) + sampleY(initX, initZ) : sampleY(initX, initZ), initZ)
       group.add(built.group)
 
-      const startDist = r * len
       const baseSpeed = speedMin + ((i * 3.7) % (speedMax - speedMin))
       traffic.push({
         mesh: built.group,
@@ -1138,8 +1229,8 @@ export function createLivingWorld(data: CityData): LivingWorld {
         stopTimer: 0,
         halfW: built.halfW,
         halfL: built.halfL,
-        curX: x0 + dirX * startDist,
-        curZ: z0 + dirZ * startDist,
+        curX: initX,
+        curZ: initZ,
         wheels: built.wheels,
         headlights: built.headlights,
         taillights: built.taillights,
@@ -1230,6 +1321,9 @@ export function createLivingWorld(data: CityData): LivingWorld {
   }
 
   // --- REAL-TIME UPDATE ---
+  const trafficGroundY = (trench: boolean | undefined, x: number, z: number) =>
+    trench ? bqTrafficElevation(x, z) + sampleY(x, z) : sampleY(x, z)
+
   const update: LivingWorld['update'] = (dt, timeSec, playerX, playerZ, timeOfDay) => {
     const isNight = timeOfDay === 'night'
     const isSunset = timeOfDay === 'sunset'
@@ -1250,7 +1344,13 @@ export function createLivingWorld(data: CityData): LivingWorld {
       a.dist = (a.dist + a.curSpeed * dt) % a.len
       a.curX = a.p0x + a.dx * a.dist
       a.curZ = a.p0z + a.dz * a.dist
-      a.mesh.position.set(a.curX, a.trench ? bqTrafficElevation(a.curX, a.curZ) : 0, a.curZ)
+      const curY = trafficGroundY(a.trench, a.curX, a.curZ)
+      a.mesh.position.set(a.curX, curY, a.curZ)
+      // Pitch gently along local forward axis (-Z faces forward; rotation.order = 'YXZ')
+      const yAhead = trafficGroundY(a.trench, a.curX + a.dx * 2.0, a.curZ + a.dz * 2.0)
+      const yBehind = trafficGroundY(a.trench, a.curX - a.dx * 2.0, a.curZ - a.dz * 2.0)
+      const pitch = Math.atan2(yAhead - yBehind, 4.0)
+      a.mesh.rotation.x = Math.abs(pitch) > 0.01 ? THREE.MathUtils.clamp(pitch, -0.28, 0.28) : 0
 
       const spin = -(a.curSpeed * dt) / 0.34
       for (const w of a.wheels) w.rotation.x += spin
@@ -1263,7 +1363,9 @@ export function createLivingWorld(data: CityData): LivingWorld {
       p.dist += p.dir * p.speed * dt
       if (p.dist > p.len) { p.dist = p.len; p.dir = -1 }
       else if (p.dist < 0) { p.dist = 0; p.dir = 1 }
-      p.mesh.position.set(p.p0x + p.dx * p.dist, p.baseY || 0, p.p0z + p.dz * p.dist)
+      const px = p.p0x + p.dx * p.dist
+      const pz = p.p0z + p.dz * p.dist
+      p.mesh.position.set(px, (p.baseY ?? 0) + sampleY(px, pz), pz)
       p.mesh.rotation.y = Math.atan2(p.dx * p.dir, p.dz * p.dir)
       const swing = Math.sin(timeSec * 6.5 + p.phase) * 0.45
       p.leftLeg.rotation.x = swing; p.rightLeg.rotation.x = -swing
@@ -1279,7 +1381,7 @@ export function createLivingWorld(data: CityData): LivingWorld {
       const z = b.cz + Math.sin(ang) * b.rz
       const vx = -Math.sin(ang) * b.rx
       const vz = Math.cos(ang) * b.rz
-      b.group.position.set(x, b.altitude + Math.sin(timeSec * 1.4 + b.phase) * 1.4, z)
+      b.group.position.set(x, sampleY(x, z) + b.altitude + Math.sin(timeSec * 1.4 + b.phase) * 1.4, z)
       b.group.rotation.y = Math.atan2(-vx, -vz)
       b.group.rotation.z = 0.22
       const glide = Math.sin(timeSec * 0.8 + b.phase) > -0.25 ? 1 : 0.15

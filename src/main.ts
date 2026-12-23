@@ -8,6 +8,7 @@ import { buildCity } from './city'
 import { createLivingWorld } from './living'
 import { buildDenueStorefronts, type DenueWorld } from './denueStorefronts'
 import { buildStreetLife } from './streetLife'
+import { createTerrainSampler, type BuildingHeightsData, type DemData } from './terrain'
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
 import { createBQElevationTracker, bqUnderBridge, bqUnloc } from './arcosCrossing'
@@ -60,9 +61,11 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp] = await Promise.all([
+  const [resp, denueResp, demResp, heightsResp] = await Promise.all([
     fetch('./data/queretaro.json'),
-    fetch('./data/denue_queretaro.json').catch(() => null)
+    fetch('./data/denue_queretaro.json').catch(() => null),
+    fetch('./data/queretaro_dem.json').catch(() => null),
+    fetch('./data/queretaro_heights.json').catch(() => null)
   ])
   if (!resp.ok) {
     loaderStatus.textContent = 'Error cargando datos de Querétaro.'
@@ -70,6 +73,11 @@ async function init() {
   }
   const cityData = (await resp.json()) as CityData
   const denueData = denueResp && denueResp.ok ? ((await denueResp.json()) as DenueData) : null
+  const demData = demResp && demResp.ok ? ((await demResp.json()) as DemData) : null
+  const heightsData = heightsResp && heightsResp.ok ? ((await heightsResp.json()) as BuildingHeightsData) : null
+
+  const terrain = createTerrainSampler(demData)
+  terrain.applyToCityData(cityData, heightsData)
 
   loaderFill.style.width = '68%'
   loaderStatus.textContent = 'Levantando 6,712 edificios y 74 arcos de cantera rosa...'
@@ -278,18 +286,18 @@ async function init() {
   scene.add(skyDome)
 
   // Build Querétaro 3D City + Living Urban World (Traffic, Pedestrians, Birds, Calzada de los Arcos Identity)
-  const city = buildCity(cityData)
+  const city = buildCity(cityData, terrain.sampleY)
   scene.add(city.group)
 
-  const living = createLivingWorld(cityData)
+  const living = createLivingWorld(cityData, terrain.sampleY)
   scene.add(living.group)
 
   // Real Querétaro businesses from INEGI DENUE (Etapa 4: PS1 signage, awnings & corner-store details)
-  const denueWorld: DenueWorld | null = denueData ? buildDenueStorefronts(denueData) : null
+  const denueWorld: DenueWorld | null = denueData ? buildDenueStorefronts(denueData, terrain.sampleY) : null
   if (denueWorld) scene.add(denueWorld.group)
 
   // Calles con vida: CFE/Telmex utility poles & catenary cables, puestos callejeros, papel picado & strollers
-  const streetLife = buildStreetLife(cityData)
+  const streetLife = buildStreetLife(cityData, terrain.sampleY)
   scene.add(streetLife.group)
 
   // Selectable Player Vehicles: El Ánimo's Yellow Pickup + 2013 Nissan March (Gris Claro) + QroBus!
@@ -298,6 +306,9 @@ async function init() {
     march: createNissanMarch(),
     qrobus: createPlayableQroBus()
   }
+  vehicles.animo.root.rotation.order = 'YXZ'
+  vehicles.march.root.rotation.order = 'YXZ'
+  vehicles.qrobus.root.rotation.order = 'YXZ'
   scene.add(vehicles.animo.root)
   scene.add(vehicles.march.root)
   scene.add(vehicles.qrobus.root)
@@ -412,8 +423,17 @@ async function init() {
   }
 
   let cameraMode: CameraMode = 'chase'
-  let vehicleElev = 0
+  let vehicleBqOffset = 0
+  let vehiclePitch = 0
+  let vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
   const bqElevation = createBQElevationTracker()
+  const computeSlopePitch = (x: number, z: number, yaw: number): number => {
+    const fwdX = -Math.sin(yaw)
+    const fwdZ = -Math.cos(yaw)
+    const yAhead = terrain.sampleY(x + fwdX * 1.8, z + fwdZ * 1.8)
+    const yBehind = terrain.sampleY(x - fwdX * 1.8, z - fwdZ * 1.8)
+    return THREE.MathUtils.clamp(Math.atan2(yAhead - yBehind, 3.6), -0.25, 0.25)
+  }
   let timeOfDay: TimeOfDay = 'day'
   let phraseIdx = 0
 
@@ -433,9 +453,11 @@ async function init() {
       cameraMode = 'orbit'
       orbitYaw = oy; orbitPitch = op; orbitDist = od
       bqElevation.reset()
-      vehicleElev = 0
-      activeVehicle.root.position.set(x, 0, z)
-      activeVehicle.root.rotation.y = yaw
+      vehicleBqOffset = 0
+      vehicleElev = terrain.sampleY(x, z)
+      vehiclePitch = computeSlopePitch(x, z, yaw)
+      activeVehicle.root.position.set(x, vehicleElev, z)
+      activeVehicle.root.rotation.set(vehiclePitch, yaw, 0)
     },
     fly: (x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
       debugFly = { x, y, z, tx, ty, tz }
@@ -475,7 +497,7 @@ async function init() {
     let sx = window.innerWidth * 0.5
     let sy = window.innerHeight * 0.44
     if (cameraMode === 'orbit') {
-      const worldTop = new THREE.Vector3(vehicle.x, 3.2, vehicle.z)
+      const worldTop = new THREE.Vector3(vehicle.x, vehicleElev + 3.2, vehicle.z)
       worldTop.project(camera)
       if (worldTop.z < 1) {
         sx = THREE.MathUtils.clamp((worldTop.x * 0.5 + 0.5) * window.innerWidth, 120, window.innerWidth - 120)
@@ -585,7 +607,7 @@ async function init() {
 
   // Keep the chase camera below the Calzada bridge deck while driving through the underpass
   const clampTrenchCamY = (x: number, y: number, z: number) =>
-    vehicleElev < -1 && bqUnderBridge(x, z) ? Math.min(y, vehicleElev + 3.35) : y
+    vehicleBqOffset < -1 && bqUnderBridge(x, z) ? Math.min(y, vehicleElev + 3.35) : y
 
   const snapCameraToVehicle = () => {
     const fwdX = -Math.sin(vehicle.yaw)
@@ -645,9 +667,11 @@ async function init() {
     chaseLookOffset = 0
     orbitYaw = s.yaw + 0.45
     bqElevation.reset()
-    vehicleElev = 0
-    activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
-    activeVehicle.root.rotation.y = vehicle.yaw
+    vehicleBqOffset = 0
+    vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
+    vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
+    activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
+    activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
     snapCameraToVehicle()
     locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
 
@@ -671,7 +695,7 @@ async function init() {
     vehicles.march.root.visible = id === 'march'
     vehicles.qrobus.root.visible = id === 'qrobus'
     activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
-    activeVehicle.root.rotation.y = vehicle.yaw
+    activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
     animoBtn.textContent = id === 'animo' ? '¡ÁNIMO!' : id === 'qrobus' ? 'CLAXON BUS' : 'CLAXON'
     document.querySelectorAll<HTMLButtonElement>('[data-vehicle]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.vehicle === id)
@@ -893,8 +917,10 @@ async function init() {
 
   // Initial mood & camera snap — Atardecer as the star atmosphere (ESTETICA.md Etapa 2)
   applyTimeOfDay('sunset')
-  activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
-  activeVehicle.root.rotation.y = vehicle.yaw
+  vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
+  vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
+  activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
+  activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
   locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
   snapCameraToVehicle()
 
@@ -1017,12 +1043,16 @@ async function init() {
       vehicle.honkTimer = Math.max(0, vehicle.honkTimer - dt)
     }
 
-    // Sunken BQ trench elevation (ramps/portals under the Calzada bridge)
-    vehicleElev = bqElevation.update(vehicle.x, vehicle.z)
+    // Real DEM elevation + sunken BQ trench offset (ramps/portals under the Calzada bridge)
+    const terrainY = terrain.sampleY(vehicle.x, vehicle.z)
+    vehicleBqOffset = bqElevation.update(vehicle.x, vehicle.z)
+    vehicleElev = terrainY + vehicleBqOffset
+    const targetPitch = vehicleBqOffset === 0 ? computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw) : 0
+    vehiclePitch = THREE.MathUtils.lerp(vehiclePitch, targetPitch, Math.min(1, dt * 8))
 
     // Update active player vehicle mesh & animations
     activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
-    activeVehicle.root.rotation.y = vehicle.yaw
+    activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
     activeVehicle.update({
       dt,
       speed: vehicle.speed,
@@ -1042,13 +1072,13 @@ async function init() {
     audio.updateEngine(Math.abs(vehicle.speed), accelInput !== 0, activeVehicleId, timeOfDay, dt)
 
     // Keep shadow frustum & sky dome centered on truck for crisp shadows everywhere in Querétaro
-    skyDome.position.set(vehicle.x, 0, vehicle.z)
+    skyDome.position.set(vehicle.x, vehicleElev, vehicle.z)
     if (timeOfDay === 'day') sunOffset.set(110, 128, 125) // Warm SE sun directly illuminating Los Arcos & Centro facades!
     else if (timeOfDay === 'sunset') sunOffset.set(-185, 28, 72) // Low warm sun for long dramatic dusk shadows
     else sunOffset.set(-60, 110, -75)
 
-    sunLight.position.set(vehicle.x + sunOffset.x, sunOffset.y, vehicle.z + sunOffset.z)
-    sunLight.target.position.set(vehicle.x, 0, vehicle.z)
+    sunLight.position.set(vehicle.x + sunOffset.x, vehicleElev + sunOffset.y, vehicle.z + sunOffset.z)
+    sunLight.target.position.set(vehicle.x, vehicleElev, vehicle.z)
     sunLight.target.updateMatrixWorld()
 
     // Gently re-center manual chase drag when driving
