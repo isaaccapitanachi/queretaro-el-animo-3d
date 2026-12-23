@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { CityData, TimeOfDay } from './types'
 import { bqLaneCenter, bqLoc, bqTrafficElevation, bqUnloc } from './arcosCrossing'
+import { applyPs1Filter, getPs1RoofTexture, getPs1StuccoTexture } from './ps1Textures'
 
 export interface LivingWorld {
   group: THREE.Group
@@ -81,10 +82,15 @@ function makeSignTex(
   c.height = h
   const ctx = c.getContext('2d')!
   draw(ctx, w, h)
+  // Subtle PS1 weathering speckle on signs so storefronts blend naturally into the city
+  for (let i = 0; i < Math.floor((w * h) / 280); i++) {
+    const gx = (i * 97) % w
+    const gy = (i * 151) % h
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(28,22,18,0.06)' : 'rgba(255,248,236,0.05)'
+    ctx.fillRect(gx, gy, 3, 3)
+  }
   const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+  return applyPs1Filter(tex, false)
 }
 
 function createQrobusSideTex(): THREE.CanvasTexture {
@@ -571,10 +577,10 @@ function buildArcosCorridorProps(
     opts?: { pergola?: boolean; umbrellas?: boolean; bollards?: boolean; awningColor?: number; greenFence?: boolean; metalFence?: boolean }
   ) => {
     const g = placeAt(along, perp, yaw)
-    const wallMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.78 })
-    const faceMat = faceTex ? new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.45 }) : wallMat
+    const wallMat = new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), color: bodyColor, roughness: 0.86 })
+    const faceMat = faceTex ? new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.58 }) : wallMat
     const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [
-      wallMat, wallMat, new THREE.MeshStandardMaterial({ color: 0xbdaea0, roughness: 0.9 }), wallMat, wallMat, faceMat
+      wallMat, wallMat, new THREE.MeshStandardMaterial({ map: getPs1RoofTexture(), color: 0xcabaa8, roughness: 0.92 }), wallMat, wallMat, faceMat
     ])
     box.position.set(0, h * 0.5, d * 0.5); box.castShadow = true; box.receiveShadow = true; g.add(box)
 

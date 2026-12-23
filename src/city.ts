@@ -7,6 +7,16 @@ import {
   shouldSkipRoadForBQ
 } from './arcosCrossing'
 import { buildBQCrossing } from './arcosCrossingBuild'
+import {
+  applyPs1Filter,
+  getPs1AdoquinTexture,
+  getPs1AsphaltTexture,
+  getPs1FoliageTexture,
+  getPs1GrassTexture,
+  getPs1RoofTexture,
+  getPs1SidewalkTexture,
+  getPs1StuccoTexture
+} from './ps1Textures'
 
 export type ColliderShape =
   | {
@@ -68,407 +78,426 @@ function hash2(x: number, z: number): number {
 }
 
 /**
- * Authentic Querétaro Centro Histórico & Calzada de los Arcos 2-story colonial facade texture:
- * - Bottom half (ground floor): cantera zócalo, carved wood portones, barred windows with cantera frames
- * - Top half (upper floor): slim tall colonial balcony windows, pale cantera surrounds, iron balconies & cornice
+ * PS1-style 128x128 Querétaro colonial facade texture (NearestFilter, no mipmaps):
+ * - Weathered lime plaster grain, cornice drip shadows & dark sidewalk-base patina (zócalo grime)
+ * - Upper floor: colonial balcony windows, pale cantera surrounds & iron railings
+ * - Ground floor: carved wood portón, barred windows & Mexican corrugated metal shop shutter (cortina metálica)
  */
 function createFacadeTextures(): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
-  const w = 512
-  const h = 512
+  const w = 128
+  const h = 128
 
   const diffCanvas = document.createElement('canvas')
   diffCanvas.width = w
   diffCanvas.height = h
   const dctx = diffCanvas.getContext('2d')!
+  dctx.imageSmoothingEnabled = false
 
   const emCanvas = document.createElement('canvas')
   emCanvas.width = w
   emCanvas.height = h
   const ectx = emCanvas.getContext('2d')!
+  ectx.imageSmoothingEnabled = false
 
-  // Clean sunlit lime-stucco wall (multiplied by vibrant Querétaro vertex colors)
-  dctx.fillStyle = '#f6f1ea'
-  dctx.fillRect(0, 0, w, h)
+  // Hand-troweled weathered colonial lime plaster base (multiplied by vertex colors)
+  let seed = 20261
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  for (let y = 0; y < h; y++) {
+    // Subtle weathering under roof cornice & heavier damp grime near street base
+    const topWear = y < 10 ? (10 - y) * 1.4 : 0
+    const botGrime = y > 110 ? ((y - 110) / 18) * 32 : 0
+    for (let x = 0; x < w; x++) {
+      const n = (rand() - 0.5) * 18 - topWear - botGrime
+      const r = Math.max(150, Math.min(250, Math.round(244 + n)))
+      const g = Math.max(142, Math.min(245, Math.round(237 + n)))
+      const b = Math.max(132, Math.min(238, Math.round(228 + n)))
+      dctx.fillStyle = `rgb(${r},${g},${b})`
+      dctx.fillRect(x, y, 1, 1)
+    }
+  }
 
   ectx.fillStyle = '#000000'
   ectx.fillRect(0, 0, w, h)
 
-  // Subtle hand-troweled colonial plaster variation
-  for (let i = 0; i < 1400; i++) {
-    const gx = (i * 83) % w
-    const gy = (i * 131) % h
-    dctx.fillStyle = i % 2 === 0 ? 'rgba(110,80,55,0.025)' : 'rgba(255,255,255,0.045)'
-    dctx.fillRect(gx, gy, 8, 5)
+  // Top frieze / cornice shadow strip
+  dctx.fillStyle = '#e0d3c2'
+  dctx.fillRect(0, 0, w, 4)
+  dctx.fillStyle = 'rgba(65, 44, 30, 0.28)'
+  dctx.fillRect(0, 4, w, 2)
+
+  // Mid-floor horizontal molding / stringcourse
+  dctx.fillStyle = '#e6d8c7'
+  dctx.fillRect(0, 62, w, 3)
+  dctx.fillStyle = 'rgba(65, 44, 30, 0.24)'
+  dctx.fillRect(0, 65, w, 1)
+  dctx.fillStyle = 'rgba(255, 250, 240, 0.35)'
+  dctx.fillRect(0, 61, w, 1)
+
+  // Ground-floor weathered cantera zócalo with stone block joints & curb grime
+  for (let y = 116; y < h; y++) {
+    const gDark = ((y - 116) / 12) * 28
+    for (let x = 0; x < w; x++) {
+      const j = (rand() - 0.5) * 16 - gDark
+      const r = Math.max(115, Math.min(220, Math.round(196 + j)))
+      const g = Math.max(106, Math.min(208, Math.round(182 + j)))
+      const b = Math.max(96, Math.min(196, Math.round(166 + j)))
+      dctx.fillStyle = `rgb(${r},${g},${b})`
+      dctx.fillRect(x, y, 1, 1)
+    }
+  }
+  dctx.fillStyle = 'rgba(72, 54, 40, 0.36)'
+  dctx.fillRect(0, 115, w, 1)
+  for (let bx = 0; bx < w; bx += 16) {
+    dctx.fillRect(bx, 116, 1, 12)
   }
 
-  // Top frieze / cornice shadow strip (y = 0..22)
-  dctx.fillStyle = '#e8dfd3'
-  dctx.fillRect(0, 0, w, 16)
-  dctx.fillStyle = 'rgba(80, 56, 38, 0.18)'
-  dctx.fillRect(0, 16, w, 5)
-
-  // Mid-floor horizontal molding / stringcourse (y = 248..264)
-  dctx.fillStyle = '#ebe1d3'
-  dctx.fillRect(0, 248, w, 12)
-  dctx.fillStyle = 'rgba(80, 56, 38, 0.16)'
-  dctx.fillRect(0, 260, w, 5)
-  dctx.fillStyle = 'rgba(255, 252, 246, 0.4)'
-  dctx.fillRect(0, 246, w, 3)
-
-  // Ground-floor cantera stone zócalo / plinth (y = 468..512)
-  dctx.fillStyle = '#cfc2b2'
-  dctx.fillRect(0, 470, w, 42)
-  dctx.fillStyle = 'rgba(90, 72, 56, 0.22)'
-  dctx.fillRect(0, 468, w, 4)
-  for (let bx = 0; bx < w; bx += 64) {
-    dctx.fillStyle = 'rgba(90, 72, 56, 0.14)'
-    dctx.fillRect(bx, 470, 2, 42)
-  }
-
-  // 4 well-proportioned colonial bays across the 512px width (1 bay = 128px ≈ 4.2m)
+  // 4 colonial bays across 128px (1 bay = 32px ≈ 4.2m)
   const cols = 4
   const cw = w / cols
 
   for (let c = 0; c < cols; c++) {
     const cx = c * cw + cw * 0.5
 
-    // --- UPPER FLOOR: Tall narrow colonial balcony window (y = 48..210) ---
-    const uW = 46
-    const uH = 148
-    const ux = cx - uW / 2
-    const uy = 52
+    // --- UPPER FLOOR: Tall colonial balcony window ---
+    const uW = 12
+    const uH = 36
+    const ux = Math.round(cx - uW / 2)
+    const uy = 13
 
-    // Carved pale cantera stone surround (jambas + dintel con moldura)
-    dctx.fillStyle = '#e7dccb'
-    dctx.fillRect(ux - 9, uy - 12, uW + 18, uH + 16)
-    dctx.fillStyle = '#d6c6b2'
-    dctx.fillRect(ux - 14, uy - 17, uW + 28, 9) // Pediment cap
-    dctx.fillStyle = 'rgba(85, 62, 46, 0.22)'
-    dctx.fillRect(ux - 9, uy - 8, uW + 18, 3)
+    // Carved pale cantera surround + pediment cap
+    dctx.fillStyle = '#e3d5c2'
+    dctx.fillRect(ux - 2, uy - 3, uW + 4, uH + 4)
+    dctx.fillStyle = '#cbb8a1'
+    dctx.fillRect(ux - 4, uy - 4, uW + 8, 2)
+    dctx.fillStyle = 'rgba(70, 48, 34, 0.30)'
+    dctx.fillRect(ux - 2, uy - 2, uW + 4, 1)
 
-    // Recessed colonial window glass & warm wood interior frame
-    dctx.fillStyle = '#3a3532'
+    // Recessed window glass & warm wood mullions
+    dctx.fillStyle = '#2d2827'
     dctx.fillRect(ux, uy, uW, uH)
-    dctx.strokeStyle = '#73533d'
-    dctx.lineWidth = 4
-    dctx.strokeRect(ux + 2, uy + 2, uW - 4, uH - 4)
+    dctx.fillStyle = '#735039'
+    dctx.fillRect(ux, uy, uW, 1)
+    dctx.fillRect(ux, uy + uH - 1, uW, 1)
+    dctx.fillRect(ux, uy, 1, uH)
+    dctx.fillRect(ux + uW - 1, uy, 1, uH)
+    dctx.fillRect(ux + Math.floor(uW / 2), uy, 1, uH)
+    dctx.fillRect(ux, uy + 13, uW, 1)
+    dctx.fillRect(ux, uy + 24, uW, 1)
 
-    // Delicate wooden muntins
-    dctx.fillStyle = '#8b664b'
-    dctx.fillRect(cx - 1.5, uy, 3, uH)
-    dctx.fillRect(ux, uy + uH * 0.36, uW, 3)
-    dctx.fillRect(ux, uy + uH * 0.68, uW, 3)
+    // Stone balcony slab + corbels
+    dctx.fillStyle = '#c9b7a1'
+    dctx.fillRect(ux - 4, uy + uH, uW + 8, 2)
+    dctx.fillStyle = '#a8947e'
+    dctx.fillRect(ux - 3, uy + uH + 2, 3, 3)
+    dctx.fillRect(ux + uW, uy + uH + 2, 3, 3)
 
-    // Wrought-iron colonial balcony + stone corbels (ménsulas)
-    dctx.fillStyle = '#cbbba6'
-    dctx.fillRect(ux - 14, uy + uH + 2, uW + 28, 9) // Stone slab
-    dctx.fillStyle = '#b4a18c'
-    dctx.fillRect(ux - 10, uy + uH + 11, 10, 12) // Left corbel
-    dctx.fillRect(ux + uW, uy + uH + 11, 10, 12) // Right corbel
-
-    // Black wrought-iron balcony railing
-    dctx.fillStyle = '#222120'
-    dctx.fillRect(ux - 12, uy + uH - 44, uW + 24, 4) // Top rail
-    dctx.fillRect(ux - 12, uy + uH - 4, uW + 24, 4)  // Bottom rail
-    for (let bx = ux - 10; bx <= ux + uW + 10; bx += 9) {
-      dctx.fillRect(bx, uy + uH - 44, 2.5, 42)
+    // Wrought-iron balcony railing
+    dctx.fillStyle = '#1b1918'
+    dctx.fillRect(ux - 3, uy + uH - 11, uW + 6, 1)
+    dctx.fillRect(ux - 3, uy + uH - 1, uW + 6, 1)
+    for (let bx = ux - 3; bx <= ux + uW + 2; bx += 3) {
+      dctx.fillRect(bx, uy + uH - 11, 1, 10)
     }
 
-    // Night emissive glow (~42% of upper windows)
+    // Warm nostalgic glowing interior panes at dusk/night
     const litUpper = (c * 7 + 3) % 5
     if (litUpper === 0 || litUpper === 2) {
-      ectx.fillStyle = litUpper === 0 ? '#ffd078' : '#ffe1a4'
-      ectx.fillRect(ux + 4, uy + 4, uW - 8, uH - 8)
+      ectx.fillStyle = litUpper === 0 ? '#ffc966' : '#ffe099'
+      ectx.fillRect(ux + 1, uy + 1, uW - 2, uH - 2)
+      ectx.fillStyle = 'rgba(40,22,12,0.45)'
+      ectx.fillRect(ux + Math.floor(uW / 2), uy + 1, 1, uH - 2)
+      ectx.fillRect(ux + 1, uy + 13, uW - 2, 1)
+      ectx.fillRect(ux + 1, uy + 24, uW - 2, 1)
     }
 
-    // --- GROUND FLOOR: Alternating tall wood portón (door) & wrought-iron barred window ---
-    const isDoor = c === 1 || c === 3
-    if (isDoor) {
-      const dW = 54
-      const dH = 186
-      const dx = cx - dW / 2
-      const dy = 512 - dH
+    // --- GROUND FLOOR: Wood portón (1), barred windows (0, 2) & Mexican cortina metálica (3) ---
+    if (c === 1) {
+      const dW = 14
+      const dH = 46
+      const dx = Math.round(cx - dW / 2)
+      const dy = h - dH
 
-      // Carved cantera doorway surround
-      dctx.fillStyle = '#e5d8c5'
-      dctx.fillRect(dx - 11, dy - 14, dW + 22, dH + 14)
-      dctx.fillStyle = '#d3c1aa'
-      dctx.fillRect(dx - 15, dy - 20, dW + 30, 9)
+      dctx.fillStyle = '#e0d1bc'
+      dctx.fillRect(dx - 3, dy - 3, dW + 6, dH + 3)
+      dctx.fillStyle = '#c8b49b'
+      dctx.fillRect(dx - 4, dy - 5, dW + 8, 2)
 
-      // Rich carved cedar wood double door (portón queretano)
-      dctx.fillStyle = '#5c3c28'
+      dctx.fillStyle = '#573623'
       dctx.fillRect(dx, dy, dW, dH)
-      dctx.fillStyle = '#472c1c'
-      dctx.fillRect(cx - 1.5, dy, 3, dH)
-      // Recessed door panels
-      dctx.strokeStyle = '#754e36'
-      dctx.lineWidth = 3
-      for (const side of [-1, 1]) {
-        const px = side < 0 ? dx + 5 : cx + 4
-        dctx.strokeRect(px, dy + 12, dW / 2 - 9, 64)
-        dctx.strokeRect(px, dy + 88, dW / 2 - 9, 82)
+      dctx.fillStyle = '#3c2315'
+      dctx.fillRect(dx + Math.floor(dW / 2), dy, 1, dH)
+      dctx.fillStyle = '#734b32'
+      dctx.fillRect(dx + 2, dy + 4, 4, 15)
+      dctx.fillRect(dx + 8, dy + 4, 4, 15)
+      dctx.fillRect(dx + 2, dy + 23, 4, 19)
+      dctx.fillRect(dx + 8, dy + 23, 4, 19)
+
+      ectx.fillStyle = '#ffc668'
+      ectx.fillRect(dx + 2, dy + 2, dW - 4, 5)
+    } else if (c === 3) {
+      // Authentic Mexican corrugated shop shutter (cortina metálica enrollable) + painted lintel
+      const sW = 18
+      const sH = 42
+      const sx = Math.round(cx - sW / 2)
+      const sy = h - sH
+
+      // Small painted shop fascia band above shutter
+      dctx.fillStyle = '#d4c3ad'
+      dctx.fillRect(sx - 2, sy - 7, sW + 4, 6)
+      dctx.fillStyle = '#8b3e33'
+      dctx.fillRect(sx - 1, sy - 6, sW + 2, 4)
+      dctx.fillStyle = '#f2e6cf'
+      dctx.fillRect(sx + 2, sy - 5, sW - 4, 2)
+
+      // Shutter roller box
+      dctx.fillStyle = '#5c6166'
+      dctx.fillRect(sx - 1, sy - 1, sW + 2, 4)
+
+      // Horizontal corrugated steel slats with subtle weathering & bottom grime
+      for (let ry = sy + 3; ry < h; ry++) {
+        const isRidge = (ry - sy) % 2 === 0
+        const grime = ry > 114 ? ((ry - 114) / 14) * 28 : 0
+        const base = (isRidge ? 148 : 118) - grime
+        dctx.fillStyle = `rgb(${Math.round(base)},${Math.round(base + 3)},${Math.round(base + 7)})`
+        dctx.fillRect(sx, ry, sW, 1)
       }
-      // Subtle transom light at top of door at night
-      if (c === 1) {
-        ectx.fillStyle = '#ffc970'
-        ectx.fillRect(dx + 6, dy + 6, dW - 12, 22)
-      }
+      // Subtle padlock & center seam
+      dctx.fillStyle = 'rgba(32,34,38,0.55)'
+      dctx.fillRect(sx, sy + 3, 1, sH - 3)
+      dctx.fillRect(sx + sW - 1, sy + 3, 1, sH - 3)
+      dctx.fillRect(sx + Math.floor(sW / 2) - 1, h - 4, 3, 3)
     } else {
-      const gW = 48
-      const gH = 132
-      const gx = cx - gW / 2
-      const gy = 304
+      const gW = 12
+      const gH = 33
+      const gx = Math.round(cx - gW / 2)
+      const gy = 76
 
-      // Cantera frame
-      dctx.fillStyle = '#e7dccb'
-      dctx.fillRect(gx - 9, gy - 11, gW + 18, gH + 18)
-      dctx.fillStyle = '#d5c4ae'
-      dctx.fillRect(gx - 13, gy - 16, gW + 26, 8)
-      dctx.fillRect(gx - 11, gy + gH + 5, gW + 22, 8) // Sill
+      dctx.fillStyle = '#e3d5c2'
+      dctx.fillRect(gx - 2, gy - 3, gW + 4, gH + 5)
+      dctx.fillStyle = '#cab79f'
+      dctx.fillRect(gx - 3, gy - 4, gW + 6, 2)
+      dctx.fillRect(gx - 3, gy + gH + 1, gW + 6, 2)
 
-      // Glass interior
-      dctx.fillStyle = '#383431'
+      dctx.fillStyle = '#2c2827'
       dctx.fillRect(gx, gy, gW, gH)
-      dctx.strokeStyle = '#73533d'
-      dctx.lineWidth = 3.5
-      dctx.strokeRect(gx + 2, gy + 2, gW - 4, gH - 4)
 
-      // Colonial wrought-iron security bars (reja)
-      dctx.fillStyle = '#201f1e'
-      for (let bx = gx + 6; bx < gx + gW - 2; bx += 9) {
-        dctx.fillRect(bx, gy, 2.2, gH)
+      // Iron security bars (reja)
+      dctx.fillStyle = '#191817'
+      for (let bx = gx + 2; bx < gx + gW; bx += 3) {
+        dctx.fillRect(bx, gy, 1, gH)
       }
-      dctx.fillRect(gx, gy + gH * 0.33, gW, 2.5)
-      dctx.fillRect(gx, gy + gH * 0.67, gW, 2.5)
+      dctx.fillRect(gx, gy + 11, gW, 1)
+      dctx.fillRect(gx, gy + 22, gW, 1)
 
       if (c === 0) {
-        ectx.fillStyle = '#ffcf78'
-        ectx.fillRect(gx + 4, gy + 4, gW - 8, gH - 8)
+        ectx.fillStyle = '#ffcb6e'
+        ectx.fillRect(gx + 1, gy + 1, gW - 2, gH - 2)
+        ectx.fillStyle = 'rgba(30,20,14,0.5)'
+        for (let bx = gx + 2; bx < gx + gW; bx += 3) {
+          ectx.fillRect(bx, gy + 1, 1, gH - 2)
+        }
       }
     }
   }
 
-  const map = new THREE.CanvasTexture(diffCanvas)
-  map.wrapS = THREE.RepeatWrapping
-  map.wrapT = THREE.RepeatWrapping
-  map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = 8
-
-  const emissiveMap = new THREE.CanvasTexture(emCanvas)
-  emissiveMap.wrapS = THREE.RepeatWrapping
-  emissiveMap.wrapT = THREE.RepeatWrapping
-  emissiveMap.colorSpace = THREE.SRGBColorSpace
-
+  const map = applyPs1Filter(new THREE.CanvasTexture(diffCanvas))
+  const emissiveMap = applyPs1Filter(new THREE.CanvasTexture(emCanvas))
   return { map, emissiveMap }
 }
 
 /**
- * Luminous warm ochre-pink Querétaro Cantera Rosa masonry texture for Los Arcos & historic temples.
- * Matches the real sunlit golden-rose volcanic stone of the Acueducto de Querétaro (NOT dark brick!).
+ * PS1 128x128 Querétaro Cantera Rosa masonry texture (NearestFilter, grainy volcanic quarry blocks)
  */
 function createCanteraTexture(): THREE.CanvasTexture {
-  const w = 512
-  const h = 512
+  const w = 128
+  const h = 128
   const c = document.createElement('canvas')
   c.width = w
   c.height = h
   const ctx = c.getContext('2d')!
+  ctx.imageSmoothingEnabled = false
 
-  // Warm pale lime-mortar base
-  ctx.fillStyle = '#ead9c7'
+  ctx.fillStyle = '#c8b29d'
   ctx.fillRect(0, 0, w, h)
 
-  // Natural Querétaro cantera stone palette (warm golden-rose, ochre-sand, soft terracotta-pink)
   const stoneTones: [number, number, number][] = [
-    [224, 178, 146], // warm rose-ochre cantera
-    [217, 166, 134], // classic cantera rosa
-    [232, 193, 162], // sunlit sandy cantera
-    [208, 155, 126], // deeper rose quarry stone
-    [227, 184, 152], // golden ochre stone
-    [214, 169, 141]  // warm blush stone
+    [220, 170, 138],
+    [210, 156, 126],
+    [228, 184, 152],
+    [196, 142, 114],
+    [222, 174, 142],
+    [206, 158, 130]
   ]
 
-  // Ashlar & mampostería stone courses
-  const rows = 12
+  const rows = 8
   const rowH = h / rows
   for (let row = 0; row < rows; row++) {
     const y = row * rowH
-    const offset = (row % 2) * 44 + ((row * 19) % 23)
+    const offset = (row % 2) * 14 + ((row * 7) % 9)
     let x = -offset
     let col = 0
     while (x < w) {
-      const bw = 68 + (((row * 31 + col * 17) % 5) * 12)
+      const bw = 22 + (((row * 13 + col * 11) % 4) * 5)
       const tone = stoneTones[(row * 7 + col * 13) % stoneTones.length]
-      const jitter = (((row * 29 + col * 43) % 15) - 7)
-      const r = Math.min(250, Math.max(175, tone[0] + jitter))
-      const g = Math.min(230, Math.max(132, tone[1] + Math.round(jitter * 0.85)))
-      const b = Math.min(205, Math.max(108, tone[2] + Math.round(jitter * 0.75)))
+      const jitter = (((row * 29 + col * 43) % 19) - 9)
+      const r = Math.min(248, Math.max(162, tone[0] + jitter))
+      const g = Math.min(224, Math.max(122, tone[1] + Math.round(jitter * 0.85)))
+      const b = Math.min(198, Math.max(98, tone[2] + Math.round(jitter * 0.75)))
 
-      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
-      ctx.fillRect(x + 2, y + 2, bw - 4, rowH - 4)
-
-      // Subtle bevel highlight on top edge & soft shadow on bottom edge of each stone block
-      ctx.fillStyle = 'rgba(255, 246, 236, 0.22)'
-      ctx.fillRect(x + 2, y + 2, bw - 4, 3)
-      ctx.fillStyle = 'rgba(122, 74, 52, 0.16)'
-      ctx.fillRect(x + 2, y + rowH - 5, bw - 4, 3)
+      ctx.fillStyle = `rgb(${r},${g},${b})`
+      ctx.fillRect(x + 1, y + 1, bw - 2, rowH - 2)
+      ctx.fillStyle = 'rgba(255,244,230,0.22)'
+      ctx.fillRect(x + 1, y + 1, bw - 2, 1)
+      ctx.fillStyle = 'rgba(92,52,36,0.28)'
+      ctx.fillRect(x + 1, y + rowH - 2, bw - 2, 1)
 
       x += bw
       col++
     }
   }
 
-  // Fine volcanic quarry speckles & gentle weathering streaks
-  for (let i = 0; i < 1600; i++) {
-    const sx = (i * 97) % w
-    const sy = (i * 173) % h
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 245, 234, 0.16)' : 'rgba(130, 82, 58, 0.1)'
-    ctx.fillRect(sx, sy, 3, 3)
+  for (let i = 0; i < 420; i++) {
+    const sx = (i * 47) % w
+    const sy = (i * 89) % h
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,242,226,0.20)' : 'rgba(96,56,38,0.22)'
+    ctx.fillRect(sx, sy, 1, 1)
   }
 
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+  return applyPs1Filter(new THREE.CanvasTexture(c))
 }
 
 /**
- * Authentic Acueducto de Querétaro irregular volcanic rubble masonry (mampostería de piedra volcánica):
- * Dark grey/charcoal/brown/ochre irregular stones embedded in warm sandy lime mortar (exact from Street View!)
+ * PS1 128x128 Acueducto de Querétaro irregular volcanic rubble masonry (NearestFilter)
  */
 function createRubbleMasonryTexture(): THREE.CanvasTexture {
-  const w = 512
-  const h = 512
+  const w = 128
+  const h = 128
   const c = document.createElement('canvas')
   c.width = w
   c.height = h
   const ctx = c.getContext('2d')!
+  ctx.imageSmoothingEnabled = false
 
-  // Warm sandy lime mortar bed
-  ctx.fillStyle = '#c4b39c'
+  ctx.fillStyle = '#b9a48b'
   ctx.fillRect(0, 0, w, h)
 
   const rubblePalette: [number, number, number][] = [
-    [78, 71, 66],   // dark volcanic basalt grey
-    [102, 88, 77],  // warm quarry brown-grey
-    [64, 58, 54],   // charcoal stone
-    [136, 114, 96], // sandy ochre stone
-    [118, 92, 76],  // warm earth brown
-    [92, 84, 78],   // slate grey-brown
-    [154, 128, 106],// pale sandstone pebble
-    [142, 92, 72]   // occasional reddish volcanic rock
+    [74, 67, 62],
+    [98, 84, 73],
+    [58, 52, 48],
+    [132, 108, 90],
+    [114, 88, 72],
+    [88, 80, 74],
+    [148, 122, 100],
+    [138, 86, 66]
   ]
 
-  // Deterministic dense irregular rubble courses
   let seed = 1337
   const nextRand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0
     return seed / 4294967296
   }
 
-  for (let row = 0; row < 18; row++) {
-    const baseY = (row / 18) * h
-    let x = -18 + (row % 2) * 14
-    while (x < w + 16) {
-      const rw = 18 + nextRand() * 24
-      const rh = 16 + nextRand() * 14
-      const y = baseY + (nextRand() - 0.5) * 6
+  for (let row = 0; row < 12; row++) {
+    const baseY = (row / 12) * h
+    let x = -6 + (row % 2) * 5
+    while (x < w + 6) {
+      const rw = 7 + nextRand() * 8
+      const rh = 6 + nextRand() * 5
+      const y = baseY + (nextRand() - 0.5) * 2
       const col = rubblePalette[Math.floor(nextRand() * rubblePalette.length)]
-      const j = Math.round((nextRand() - 0.5) * 20)
-      const r = Math.min(220, Math.max(38, col[0] + j))
-      const g = Math.min(200, Math.max(35, col[1] + j))
-      const b = Math.min(185, Math.max(32, col[2] + j))
+      const j = Math.round((nextRand() - 0.5) * 24)
+      const r = Math.min(215, Math.max(34, col[0] + j))
+      const g = Math.min(196, Math.max(30, col[1] + j))
+      const b = Math.min(180, Math.max(28, col[2] + j))
 
       ctx.fillStyle = `rgb(${r},${g},${b})`
-      ctx.beginPath()
-      const cx = x + rw * 0.5
-      const cy = y + rh * 0.5
-      const sides = 6 + (row % 2)
-      for (let s = 0; s < sides; s++) {
-        const a = (s / sides) * Math.PI * 2 + nextRand() * 0.25
-        const radX = rw * (0.42 + nextRand() * 0.14)
-        const radY = rh * (0.42 + nextRand() * 0.14)
-        const px = cx + Math.cos(a) * radX
-        const py = cy + Math.sin(a) * radY
-        if (s === 0) ctx.moveTo(px, py)
-        else ctx.lineTo(px, py)
-      }
-      ctx.closePath()
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(210, 195, 174, 0.55)'
-      ctx.lineWidth = 2
-      ctx.stroke()
+      ctx.fillRect(Math.round(x), Math.round(y), Math.round(rw), Math.round(rh))
+      ctx.fillStyle = 'rgba(218,200,176,0.45)'
+      ctx.fillRect(Math.round(x), Math.round(y), Math.round(rw), 1)
+      ctx.fillStyle = 'rgba(28,22,18,0.35)'
+      ctx.fillRect(Math.round(x), Math.round(y + rh - 1), Math.round(rw), 1)
 
-      x += rw + 2.5
+      x += rw + 1.4
     }
   }
 
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+  return applyPs1Filter(new THREE.CanvasTexture(c))
 }
 
 /**
- * Red-pink cut quarry stone (sillares de cantera roja/rosa) used on Los Arcos corners (quoins) & arch rings
+ * PS1 64x128 red-pink cut quarry stone (sillares de cantera) for Los Arcos quoins & arch rings
  */
 function createArcosQuoinTexture(): THREE.CanvasTexture {
-  const w = 256
-  const h = 512
+  const w = 64
+  const h = 128
   const c = document.createElement('canvas')
   c.width = w
   c.height = h
   const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#d4bca8'
+  ctx.imageSmoothingEnabled = false
+
+  ctx.fillStyle = '#bfa690'
   ctx.fillRect(0, 0, w, h)
 
   const tones: [number, number, number][] = [
-    [186, 102, 77],
-    [199, 117, 89],
-    [168, 88, 66],
-    [206, 130, 102],
-    [176, 98, 75]
+    [184, 98, 72],
+    [198, 114, 86],
+    [164, 84, 62],
+    [204, 126, 98],
+    [174, 94, 70]
   ]
-  const rows = 12
+  const rows = 10
   const rh = h / rows
   for (let r = 0; r < rows; r++) {
     const t = tones[(r * 3 + 1) % tones.length]
-    ctx.fillStyle = `rgb(${t[0]}, ${t[1]}, ${t[2]})`
-    ctx.fillRect(3, r * rh + 3, w - 6, rh - 6)
-    ctx.fillStyle = 'rgba(255,235,220,0.2)'
-    ctx.fillRect(3, r * rh + 3, w - 6, 3)
+    const y0 = Math.round(r * rh)
+    const bh = Math.round(rh) - 2
+    ctx.fillStyle = `rgb(${t[0]},${t[1]},${t[2]})`
+    ctx.fillRect(1, y0 + 1, w - 2, bh)
+    ctx.fillStyle = 'rgba(255,232,216,0.22)'
+    ctx.fillRect(1, y0 + 1, w - 2, 1)
+    ctx.fillStyle = 'rgba(72,34,24,0.28)'
+    ctx.fillRect(1, y0 + bh, w - 2, 1)
+  }
+  for (let i = 0; i < 180; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(65,30,20,0.22)' : 'rgba(255,236,220,0.16)'
+    ctx.fillRect((i * 29) % w, (i * 53) % h, 1, 1)
   }
 
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+  return applyPs1Filter(new THREE.CanvasTexture(c))
 }
 
 function createGroundTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas')
-  c.width = 256
-  c.height = 256
+  c.width = 64
+  c.height = 64
   const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#e5dac8'
-  ctx.fillRect(0, 0, 256, 256)
-  for (let i = 0; i < 900; i++) {
-    const x = (i * 37) % 256
-    const y = (i * 73) % 256
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(140,122,102,0.06)' : 'rgba(255,252,245,0.08)'
-    ctx.fillRect(x, y, 4, 4)
+  ctx.imageSmoothingEnabled = false
+  let seed = 14821
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 4294967296
   }
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(95, 95)
-  tex.colorSpace = THREE.SRGBColorSpace
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const n = (rand() - 0.5) * 20
+      const r = Math.max(155, Math.min(235, Math.round(212 + n)))
+      const g = Math.max(145, Math.min(225, Math.round(198 + n)))
+      const b = Math.max(130, Math.min(212, Math.round(180 + n)))
+      ctx.fillStyle = `rgb(${r},${g},${b})`
+      ctx.fillRect(x, y, 1, 1)
+    }
+  }
+  for (let i = 0; i < 90; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(110,92,76,0.16)' : 'rgba(255,248,236,0.14)'
+    ctx.fillRect(Math.floor(rand() * 64), Math.floor(rand() * 64), 2, 1)
+  }
+  const tex = applyPs1Filter(new THREE.CanvasTexture(c))
+  tex.repeat.set(340, 340)
   return tex
 }
 
@@ -804,10 +833,17 @@ function buildBuildingsMeshes(
   roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3))
   roofGeo.setAttribute('normal', new THREE.Float32BufferAttribute(roofNorm, 3))
   roofGeo.setAttribute('color', new THREE.Float32BufferAttribute(roofCol, 3))
+  const roofUv = new Float32Array((roofPos.length / 3) * 2)
+  for (let i = 0, j = 0; i < roofPos.length; i += 3, j += 2) {
+    roofUv[j] = roofPos[i] / 7.5
+    roofUv[j + 1] = roofPos[i + 2] / 7.5
+  }
+  roofGeo.setAttribute('uv', new THREE.BufferAttribute(roofUv, 2))
 
   const roofMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.88,
+    map: getPs1RoofTexture(),
+    roughness: 0.9,
     metalness: 0.02
   })
   const roofsMesh = new THREE.Mesh(roofGeo, roofMat)
@@ -820,8 +856,8 @@ function buildBuildingsMeshes(
 
   const corniceMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.78,
-    metalness: 0.03
+    roughness: 0.84,
+    metalness: 0.02
   })
   const corniceMesh = new THREE.Mesh(cornGeo, corniceMat)
   corniceMesh.castShadow = true
@@ -903,14 +939,28 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
     }
   }
 
-  const makeMesh = (pos: number[], color: number, roughness: number, polyOffset: number) => {
+  const makeMesh = (
+    pos: number[],
+    color: number,
+    roughness: number,
+    polyOffset: number,
+    map: THREE.CanvasTexture,
+    uvScale: number
+  ) => {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    const uvs = new Float32Array((pos.length / 3) * 2)
+    for (let i = 0, j = 0; i < pos.length; i += 3, j += 2) {
+      uvs[j] = pos[i] / uvScale
+      uvs[j + 1] = pos[i + 2] / uvScale
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
     geo.computeVertexNormals()
     const mat = new THREE.MeshStandardMaterial({
       color,
+      map,
       roughness,
-      metalness: 0.04,
+      metalness: 0.03,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: polyOffset,
@@ -921,10 +971,10 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
     return m
   }
 
-  group.add(makeMesh(curbPos, 0xd4c7b4, 0.92, -1))  // Warm stone sidewalk curbs
-  group.add(makeMesh(majorPos, 0x454952, 0.86, -3)) // Asphalt avenues (Los Arcos, BQ, Constituyentes)
-  group.add(makeMesh(minorPos, 0x867c71, 0.9, -2))  // Historic adoquín / stone streets
-  group.add(makeMesh(pedPos, 0xc9b49c, 0.88, -2))   // Centro Histórico cantera walkways
+  group.add(makeMesh(curbPos, 0xede3d5, 0.94, -1, getPs1SidewalkTexture(), 4.2)) // Weathered stone sidewalk curbs
+  group.add(makeMesh(majorPos, 0xe4e8ee, 0.90, -3, getPs1AsphaltTexture(), 6.5)) // Grainy asphalt avenues
+  group.add(makeMesh(minorPos, 0xe8dfd3, 0.92, -2, getPs1AdoquinTexture(), 4.4)) // Historic adoquín streets
+  group.add(makeMesh(pedPos, 0xeee0cc, 0.90, -2, getPs1SidewalkTexture(), 3.8))  // Centro cantera walkways
 
   const dashGeo = new THREE.BufferGeometry()
   dashGeo.setAttribute('position', new THREE.Float32BufferAttribute(dashPos, 3))
@@ -970,17 +1020,23 @@ function buildParksMesh(data: CityData): THREE.Group {
     }
   }
 
-  const makeFlat = (pos: number[], color: number, roughness: number) => {
+  const makeFlat = (pos: number[], color: number, roughness: number, map: THREE.CanvasTexture, uvScale: number) => {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    const uvs = new Float32Array((pos.length / 3) * 2)
+    for (let i = 0, j = 0; i < pos.length; i += 3, j += 2) {
+      uvs[j] = pos[i] / uvScale
+      uvs[j + 1] = pos[i + 2] / uvScale
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
     geo.computeVertexNormals()
-    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02 }))
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, map, roughness, metalness: 0.02 }))
     m.receiveShadow = true
     return m
   }
 
-  if (grassPos.length) group.add(makeFlat(grassPos, 0x628c4c, 0.94))
-  if (plazaPos.length) group.add(makeFlat(plazaPos, 0xd8c6af, 0.86))
+  if (grassPos.length) group.add(makeFlat(grassPos, 0xd8e8cc, 0.96, getPs1GrassTexture(), 6.5))
+  if (plazaPos.length) group.add(makeFlat(plazaPos, 0xf0e4d4, 0.88, getPs1SidewalkTexture(), 4.5))
 
   return group
 }
@@ -1054,20 +1110,24 @@ function buildAcueducto(
     roughness: 0.92
   })
   const medianGrassMat = new THREE.MeshStandardMaterial({
-    color: 0x5ca138, // Vibrant manicured lawn on Calzada de los Arcos median
-    roughness: 0.92
+    map: getPs1GrassTexture(),
+    color: 0xd0e8b8, // Grainy lawn on Calzada de los Arcos median
+    roughness: 0.95
   })
   const hedgeDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x2f5e24, // Trimmed dark-green boxwood hedge
-    roughness: 0.9
+    map: getPs1FoliageTexture(),
+    color: 0x3b6e2e, // Trimmed dark-green boxwood hedge
+    roughness: 0.92
   })
   const hedgeGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xa8be2e, // Trimmed lime-gold duranta hedge (iconic in Querétaro medians!)
-    roughness: 0.88
+    map: getPs1FoliageTexture(),
+    color: 0xb6cc3c, // Trimmed lime-gold duranta hedge (iconic in Querétaro medians!)
+    roughness: 0.9
   })
   const medianCurbMat = new THREE.MeshStandardMaterial({
-    color: 0x7e756a, // Dark basalt stone curb
-    roughness: 0.88
+    map: getPs1SidewalkTexture(),
+    color: 0x948b80, // Weathered basalt stone curb
+    roughness: 0.9
   })
   const glowMat = new THREE.MeshStandardMaterial({
     color: 0xffe4a0,
@@ -1378,11 +1438,18 @@ function buildAlamedaHidalgo(
   const hw = ALAMEDA_FRAME.halfW
   const hd = ALAMEDA_FRAME.halfD
 
-  const stoneWalkMat = new THREE.MeshStandardMaterial({ color: 0xddd0bd, roughness: 0.86 })
-  const plazaStoneMat = new THREE.MeshStandardMaterial({ color: 0xe6dac7, roughness: 0.82 })
-  const grassMat = new THREE.MeshStandardMaterial({ color: 0x578842, roughness: 0.94 })
-  const canteraMat = new THREE.MeshStandardMaterial({ map: canteraTex, color: 0xf7e4d4, roughness: 0.78 })
-  const paleCantera = new THREE.MeshStandardMaterial({ color: 0xeadbcc, roughness: 0.76 })
+  const alamedaWalkTex = getPs1SidewalkTexture().clone()
+  alamedaWalkTex.repeat.set(32, 24)
+  alamedaWalkTex.needsUpdate = true
+  const alamedaGrassTex = getPs1GrassTexture().clone()
+  alamedaGrassTex.repeat.set(16, 12)
+  alamedaGrassTex.needsUpdate = true
+
+  const stoneWalkMat = new THREE.MeshStandardMaterial({ map: alamedaWalkTex, color: 0xeee4d4, roughness: 0.9 })
+  const plazaStoneMat = new THREE.MeshStandardMaterial({ map: getPs1SidewalkTexture(), color: 0xf4eadc, roughness: 0.86 })
+  const grassMat = new THREE.MeshStandardMaterial({ map: alamedaGrassTex, color: 0xcce0b8, roughness: 0.96 })
+  const canteraMat = new THREE.MeshStandardMaterial({ map: canteraTex, color: 0xf7e4d4, roughness: 0.82 })
+  const paleCantera = new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), color: 0xeadbcc, roughness: 0.82 })
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x1d2022, roughness: 0.45, metalness: 0.72 })
   const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x4c402c, roughness: 0.36, metalness: 0.78 })
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x4ca7be, roughness: 0.14, metalness: 0.15 })
@@ -1948,10 +2015,10 @@ function buildHistoricLandmarks(
   // 9. Glorieta de EL TANQUE (historic circular colonial stone cistern & mustard-ochre corner fountains from sheet_13!)
   const tanque = new THREE.Group()
   tanque.position.set(lm.el_tanque[0], 0, lm.el_tanque[1])
-  const stoneGrey = new THREE.MeshStandardMaterial({ color: 0xaba295, roughness: 0.9 })
-  const darkBrick = new THREE.MeshStandardMaterial({ color: 0x7c3d2d, roughness: 0.85 })
-  const mustardMat = new THREE.MeshStandardMaterial({ color: 0xdf9f32, roughness: 0.78 })
-  const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x4b7f36, roughness: 0.92 })
+  const stoneGrey = new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), color: 0xb2a89a, roughness: 0.92 })
+  const darkBrick = new THREE.MeshStandardMaterial({ map: canteraTex, color: 0x9c5744, roughness: 0.88 })
+  const mustardMat = new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), color: 0xe4a73d, roughness: 0.84 })
+  const hedgeMat = new THREE.MeshStandardMaterial({ map: getPs1FoliageTexture(), color: 0x52883c, roughness: 0.94 })
 
   // Circular battered grey masonry cistern drum
   const tBase = new THREE.Mesh(new THREE.CylinderGeometry(18.5, 21.5, 5.2, 28), stoneGrey)
@@ -2158,7 +2225,7 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
 
   // Realistic varied natural greens (olive, laurel, deep ficus, sunlit canopy)
   const leafPalette = ['#4b7a38', '#3f6c30', '#5a8c40', '#58783e', '#659446']
-  const greenMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 })
+  const greenMat = new THREE.MeshStandardMaterial({ map: getPs1FoliageTexture(), color: 0xffffff, roughness: 0.92 })
   const greenInst1 = new THREE.InstancedMesh(crownMain, greenMat, greenTrees.length)
   const greenInst2 = new THREE.InstancedMesh(crownL1, greenMat, greenTrees.length)
   const greenInst3 = new THREE.InstancedMesh(crownL2, greenMat, greenTrees.length)
@@ -2188,7 +2255,7 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
   group.add(greenInst1, greenInst2, greenInst3, greenInst4)
 
   // Signature Querétaro spring Jacarandas (softer lavender-purple multi-lobe crowns)
-  const jacMat = new THREE.MeshStandardMaterial({ color: 0x9b72d4, roughness: 0.85 })
+  const jacMat = new THREE.MeshStandardMaterial({ map: getPs1FoliageTexture(), color: 0xa67ee0, roughness: 0.9 })
   const jacInst1 = new THREE.InstancedMesh(crownMain, jacMat, jacTrees.length)
   const jacInst2 = new THREE.InstancedMesh(crownL1, jacMat, jacTrees.length)
   const jacInst3 = new THREE.InstancedMesh(crownL2, jacMat, jacTrees.length)

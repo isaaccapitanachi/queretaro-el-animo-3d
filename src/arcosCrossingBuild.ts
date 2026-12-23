@@ -2,6 +2,14 @@ import * as THREE from 'three'
 import type { Vec2 } from './types'
 import type { ColliderShape } from './city'
 import {
+  applyPs1Filter,
+  getPs1AsphaltTexture,
+  getPs1FoliageTexture,
+  getPs1GrassTexture,
+  getPs1SidewalkTexture,
+  getPs1StuccoTexture
+} from './ps1Textures'
+import {
   BQ_BRIDGE,
   BQ_ESPLANADE,
   BQ_FLOOR_START_Q,
@@ -25,50 +33,48 @@ import {
 
 function makeCanteraTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas')
-  c.width = c.height = 256
+  c.width = c.height = 128
   const ctx = c.getContext('2d')!
+  ctx.imageSmoothingEnabled = false
   ctx.fillStyle = '#c98f7e'
-  ctx.fillRect(0, 0, 256, 256)
+  ctx.fillRect(0, 0, 128, 128)
   const rows = 6
-  const rh = 256 / rows
-  const cw = 256 / 4
+  const rh = 128 / rows
+  const cw = 128 / 4
   for (let r = 0; r < rows; r++) {
     const off = (r % 2) * 0.5
     for (let k = -1; k <= 4; k++) {
       const x = (k + off) * cw
-      const shade = 0.9 + ((Math.sin(r * 12.9 + k * 7.3) + 1) * 0.5) * 0.18
+      const shade = 0.88 + ((Math.sin(r * 12.9 + k * 7.3) + 1) * 0.5) * 0.2
       ctx.fillStyle = `rgb(${Math.round(213 * shade)},${Math.round(157 * shade)},${Math.round(140 * shade)})`
-      ctx.fillRect(x + 1.5, r * rh + 1.5, cw - 3, rh - 3)
-      ctx.fillStyle = 'rgba(255,230,215,0.10)'
-      ctx.fillRect(x + 4, r * rh + 4, cw * 0.4, rh * 0.25)
+      ctx.fillRect(Math.round(x + 1), Math.round(r * rh + 1), Math.round(cw - 2), Math.round(rh - 2))
+      ctx.fillStyle = 'rgba(255,230,215,0.14)'
+      ctx.fillRect(Math.round(x + 2), Math.round(r * rh + 2), Math.round(cw * 0.4), Math.round(rh * 0.22))
     }
   }
-  ctx.strokeStyle = 'rgba(150,98,86,0.55)'
-  ctx.lineWidth = 1.5
+  ctx.fillStyle = 'rgba(130,82,70,0.58)'
   for (let r = 0; r <= rows; r++) {
-    ctx.beginPath()
-    ctx.moveTo(0, r * rh)
-    ctx.lineTo(256, r * rh)
-    ctx.stroke()
+    ctx.fillRect(0, Math.round(r * rh), 128, 1)
   }
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  return tex
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(65,36,28,0.22)' : 'rgba(255,238,225,0.16)'
+    ctx.fillRect((i * 37) % 128, (i * 59) % 128, 1, 1)
+  }
+  return applyPs1Filter(new THREE.CanvasTexture(c))
 }
 
 function makeDiamondPavingTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas')
-  c.width = c.height = 256
+  c.width = c.height = 128
   const ctx = c.getContext('2d')!
+  ctx.imageSmoothingEnabled = false
   ctx.fillStyle = '#f2d7c7'
-  ctx.fillRect(0, 0, 256, 256)
-  const step = 64
+  ctx.fillRect(0, 0, 128, 128)
+  const step = 32
   ctx.save()
-  ctx.translate(128, 128)
+  ctx.translate(64, 64)
   ctx.rotate(Math.PI / 4)
-  ctx.translate(-190, -190)
+  ctx.translate(-95, -95)
   const tones = ['#ecc0ae', '#f3cdbc', '#f8ddcf', '#e6b5a2', '#efc5b3']
   for (let r = 0; r < 6; r++) {
     for (let k = 0; k < 6; k++) {
@@ -76,16 +82,16 @@ function makeDiamondPavingTexture(): THREE.CanvasTexture {
       const y = r * step
       ctx.fillStyle = tones[(r * 3 + k * 5) % tones.length]
       ctx.fillRect(x + 1, y + 1, step - 2, step - 2)
-      ctx.strokeStyle = 'rgba(160,108,94,0.55)'
-      ctx.lineWidth = 1.5
+      ctx.strokeStyle = 'rgba(148,96,82,0.58)'
+      ctx.lineWidth = 1
       ctx.strokeRect(x + 1, y + 1, step - 2, step - 2)
       if ((r + k) % 2 === 0) {
         ctx.fillStyle = 'rgba(246,229,216,0.75)'
         ctx.beginPath()
-        ctx.moveTo(x + step / 2, y + 12)
-        ctx.lineTo(x + step - 12, y + step / 2)
-        ctx.lineTo(x + step / 2, y + step - 12)
-        ctx.lineTo(x + 12, y + step / 2)
+        ctx.moveTo(x + step / 2, y + 6)
+        ctx.lineTo(x + step - 6, y + step / 2)
+        ctx.lineTo(x + step / 2, y + step - 6)
+        ctx.lineTo(x + 6, y + step / 2)
         ctx.closePath()
         ctx.fill()
       }
@@ -93,13 +99,13 @@ function makeDiamondPavingTexture(): THREE.CanvasTexture {
   }
   ctx.restore()
   ctx.strokeStyle = '#c38d7d'
-  ctx.lineWidth = 10
-  ctx.strokeRect(5, 5, 246, 246)
-  const tex = new THREE.CanvasTexture(c)
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+  ctx.lineWidth = 5
+  ctx.strokeRect(3, 3, 122, 122)
+  for (let i = 0; i < 200; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(72,46,38,0.18)' : 'rgba(255,244,234,0.15)'
+    ctx.fillRect((i * 29) % 128, (i * 47) % 128, 1, 1)
+  }
+  return applyPs1Filter(new THREE.CanvasTexture(c))
 }
 
 function makeSignTexture(
@@ -133,9 +139,7 @@ function makeSignTexture(
     ctx.fillText(l.text, width / 2, 26 + ((i + 0.5) * (height - 52)) / n)
   })
   const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+  return applyPs1Filter(tex, false)
 }
 
 function makeRoadTextTexture(text: string): THREE.CanvasTexture {
@@ -154,9 +158,7 @@ function makeRoadTextTexture(text: string): THREE.CanvasTexture {
   ctx.fillText(text, 0, 0)
   ctx.restore()
   const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 8
-  return tex
+  return applyPs1Filter(tex, false)
 }
 
 // ---------------------------------------------------------------------------
@@ -170,23 +172,47 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
   frame.rotation.y = BQ_ROT
   group.add(frame)
 
-  // Materials
+  // Materials (all mapped with 64-128px NearestFilter PS1 textures)
   const canteraTex = makeCanteraTexture()
+  const stuccoTex = getPs1StuccoTexture()
+  const sidewalkTex = getPs1SidewalkTexture()
+  const asphaltTex = getPs1AsphaltTexture()
+  const grassTex = getPs1GrassTexture()
+  const foliageTex = getPs1FoliageTexture()
+
   const canteraMat = new THREE.MeshStandardMaterial({
     map: canteraTex, color: 0xffffff, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide
   })
-  const pinkLightMat = new THREE.MeshStandardMaterial({ color: 0xe7c6b6, roughness: 0.86, side: THREE.DoubleSide })
-  const pinkDarkMat = new THREE.MeshStandardMaterial({ color: 0xbf8676, roughness: 0.9, side: THREE.DoubleSide })
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xc9c2b8, roughness: 0.92, side: THREE.DoubleSide })
+  const pinkLightMat = new THREE.MeshStandardMaterial({
+    map: stuccoTex, color: 0xeed0c0, roughness: 0.88, side: THREE.DoubleSide
+  })
+  const pinkDarkMat = new THREE.MeshStandardMaterial({
+    map: stuccoTex, color: 0xc9907f, roughness: 0.92, side: THREE.DoubleSide
+  })
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: sidewalkTex, color: 0xe6dfd5, roughness: 0.94, side: THREE.DoubleSide
+  })
   const darkSteel = new THREE.MeshStandardMaterial({ color: 0x202327, roughness: 0.5, metalness: 0.65 })
-  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3a3e45, roughness: 0.93, metalness: 0.02, side: THREE.DoubleSide })
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x34373d, roughness: 0.95, metalness: 0.02, side: THREE.DoubleSide })
-  const grassMat = new THREE.MeshStandardMaterial({ color: 0x5e8e43, roughness: 0.95, side: THREE.DoubleSide })
-  const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x3b6a2e, roughness: 0.9 })
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    map: asphaltTex, color: 0xe4e8ee, roughness: 0.94, metalness: 0.02, side: THREE.DoubleSide
+  })
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: asphaltTex, color: 0xd0d5de, roughness: 0.95, metalness: 0.02, side: THREE.DoubleSide
+  })
+  const grassMat = new THREE.MeshStandardMaterial({
+    map: grassTex, color: 0xe6efe0, roughness: 0.96, side: THREE.DoubleSide
+  })
+  const hedgeMat = new THREE.MeshStandardMaterial({
+    map: foliageTex, color: 0x447535, roughness: 0.92
+  })
   const flowerMat = new THREE.MeshStandardMaterial({ color: 0xc95a7a, roughness: 0.85 })
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4636, roughness: 0.95 })
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x477636, roughness: 0.9 })
-  const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x5b8a40, roughness: 0.9 })
+  const trunkMat = new THREE.MeshStandardMaterial({ map: stuccoTex, color: 0x674f3d, roughness: 0.95 })
+  const leafMat = new THREE.MeshStandardMaterial({
+    map: foliageTex, color: 0x52823e, roughness: 0.92
+  })
+  const leafMat2 = new THREE.MeshStandardMaterial({
+    map: foliageTex, color: 0x68974a, roughness: 0.92
+  })
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x5fb2c6, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.88 })
   const jetMat = new THREE.MeshStandardMaterial({ color: 0xd9f4fa, roughness: 0.2, transparent: true, opacity: 0.72 })
   const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x4a4236, roughness: 0.5, metalness: 0.55 })
@@ -250,15 +276,26 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
     mat: THREE.Material
   ) => {
     const pos: number[] = []
+    const uvs: number[] = []
+    const uvScale = 1 / 4.5
     for (let i = 0; i < qs.length - 1; i++) {
       const qa = qs[i], qb = qs[i + 1]
       const ya = yAt(qa), yb = yAt(qb)
       const la = leftAt(qa), lb = leftAt(qb), ra = rightAt(qa), rb = rightAt(qb)
       const A = [la, ya, qa], B = [lb, yb, qb], C = [rb, yb, qb], D = [ra, ya, qa]
       pos.push(...A, ...C, ...D, ...A, ...B, ...C)
+      uvs.push(
+        la * uvScale, qa * uvScale,
+        rb * uvScale, qb * uvScale,
+        ra * uvScale, qa * uvScale,
+        la * uvScale, qa * uvScale,
+        lb * uvScale, qb * uvScale,
+        rb * uvScale, qb * uvScale
+      )
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
     geo.computeVertexNormals()
     const mesh = new THREE.Mesh(geo, mat)
     mesh.receiveShadow = true
@@ -278,15 +315,28 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
     mat: THREE.Material
   ) => {
     const pos: number[] = []
+    const uvs: number[] = []
+    const uvScale = 1 / 3.2
     for (let i = 0; i < qs.length - 1; i++) {
       const qa = qs[i], qb = qs[i + 1]
       const pa = pAt(qa), pb = pAt(qb)
-      const a0 = [pa, y0At(qa), qa], a1 = [pa, y1At(qa), qa]
-      const b0 = [pb, y0At(qb), qb], b1 = [pb, y1At(qb), qb]
+      const y0a = y0At(qa), y1a = y1At(qa)
+      const y0b = y0At(qb), y1b = y1At(qb)
+      const a0 = [pa, y0a, qa], a1 = [pa, y1a, qa]
+      const b0 = [pb, y0b, qb], b1 = [pb, y1b, qb]
       pos.push(...a0, ...b0, ...b1, ...a0, ...b1, ...a1)
+      uvs.push(
+        qa * uvScale, y0a * uvScale,
+        qb * uvScale, y0b * uvScale,
+        qb * uvScale, y1b * uvScale,
+        qa * uvScale, y0a * uvScale,
+        qb * uvScale, y1b * uvScale,
+        qa * uvScale, y1a * uvScale
+      )
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
     geo.computeVertexNormals()
     const mesh = new THREE.Mesh(geo, mat)
     mesh.receiveShadow = true
