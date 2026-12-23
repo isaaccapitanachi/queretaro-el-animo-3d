@@ -2511,6 +2511,7 @@ export function buildCity(data: CityData): CityWorld {
     new THREE.MeshStandardMaterial({ map: groundTex, color: 0xebe0cf, roughness: 0.95, metalness: 0 })
   )
   ground.receiveShadow = true
+  ground.userData.noPs1Snap = true
   group.add(ground)
 
   const facadeTex = createFacadeTextures()
@@ -2521,9 +2522,13 @@ export function buildCity(data: CityData): CityWorld {
   const { wallsMesh, roofsMesh, corniceMesh, buildingMat } = buildBuildingsMeshes(data, colliders, facadeTex)
   group.add(wallsMesh, roofsMesh, corniceMesh)
 
-  group.add(buildParksMesh(data))
+  const parksGroup = buildParksMesh(data)
+  parksGroup.userData.noPs1Snap = true
+  group.add(parksGroup)
   group.add(buildAlamedaHidalgo(canteraTex, colliders))
-  group.add(buildRoadsMeshes(data))
+  const roadsGroup = buildRoadsMeshes(data)
+  roadsGroup.userData.noPs1Snap = true
+  group.add(roadsGroup)
 
   const acueducto = buildAcueducto(data, rubbleTex, quoinTex, colliders)
   group.add(acueducto.group)

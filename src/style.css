@@ -386,6 +386,23 @@ body,
   cursor: pointer;
 }
 
+.controls-section-label {
+  margin-top: 0.68rem;
+  padding-top: 0.56rem;
+  border-top: 1px solid var(--glass-border);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cantera);
+}
+
+.controls-toggle.compact {
+  padding-top: 0.44rem;
+  border-top: 0;
+  font-size: 0.73rem;
+}
+
 .controls-toggle input {
   position: absolute;
   opacity: 0;
@@ -828,6 +845,10 @@ body.theme-night .keys-hint {
 body.theme-night .spot-option,
 body.theme-night .controls-toggle {
   color: #f4efe8;
+}
+
+body.theme-night .controls-section-label {
+  color: var(--animo-yellow);
 }
 
 body.theme-night .spot-option:hover {

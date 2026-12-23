@@ -10,6 +10,12 @@ import { buildDenueStorefronts, type DenueWorld } from './denueStorefronts'
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
 import { createBQElevationTracker, bqUnderBridge, bqUnloc } from './arcosCrossing'
+import {
+  applyPs1VertexSnap,
+  PS1_POST_FRAGMENT_SHADER,
+  PS1_POST_VERTEX_SHADER,
+  ps1SnapUniforms
+} from './ps1Polish'
 
 const SHOUT_PHRASES = [
   '¡ÁNIMO!',
@@ -46,6 +52,9 @@ async function init() {
   const controlsPopover = document.getElementById('controls-popover')!
   const controlsCloseBtn = document.getElementById('btn-close-controls')!
   const onscreenControlsToggle = document.getElementById('toggle-onscreen-controls') as HTMLInputElement
+  const ps1DitherToggle = document.getElementById('toggle-ps1-dither') as HTMLInputElement
+  const ps1QuantizeToggle = document.getElementById('toggle-ps1-quantize') as HTMLInputElement
+  const ps1SnapToggle = document.getElementById('toggle-ps1-snap') as HTMLInputElement
 
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
@@ -103,36 +112,30 @@ async function init() {
   const ps1PostScene = new THREE.Scene()
   const ps1PostMat = new THREE.ShaderMaterial({
     uniforms: {
-      tDiffuse: { value: ps1Target.texture }
+      tDiffuse: { value: ps1Target.texture },
+      uPs1Res: { value: new THREE.Vector2(initialPs1Size.width, initialPs1Size.height) },
+      uDitherEnabled: { value: 1.0 },
+      uQuantizeEnabled: { value: 1.0 }
     },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = vec4(position.xy, 0.0, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform sampler2D tDiffuse;
-      varying vec2 vUv;
-      void main() {
-        gl_FragColor = texture2D(tDiffuse, vUv);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
+    vertexShader: PS1_POST_VERTEX_SHADER,
+    fragmentShader: PS1_POST_FRAGMENT_SHADER,
     depthTest: false,
     depthWrite: false
   })
   ps1PostScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), ps1PostMat))
 
   let renderStyle: RenderStyle = 'ps1'
+  let ps1SnapWanted = true
+  const syncPs1Snap = () => {
+    ps1SnapUniforms.uPs1SnapEnabled.value = renderStyle === 'ps1' && ps1SnapWanted ? 1.0 : 0.0
+  }
   const applyRenderStyle = (style: RenderStyle) => {
     renderStyle = style
     canvas.classList.toggle('ps1-mode', style === 'ps1')
     document.querySelectorAll<HTMLButtonElement>('[data-render]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.render === style)
     })
+    syncPs1Snap()
   }
   applyRenderStyle('ps1')
 
@@ -295,6 +298,15 @@ async function init() {
   scene.add(vehicles.qrobus.root)
   vehicles.march.root.visible = false
   vehicles.qrobus.root.visible = false
+
+  // Etapa 6: Gentle optional PS1 clip-space vertex snapping across city, DENUE signs, props & vehicles
+  applyPs1VertexSnap(city.group)
+  applyPs1VertexSnap(living.group)
+  if (denueWorld) applyPs1VertexSnap(denueWorld.group)
+  applyPs1VertexSnap(vehicles.animo.root)
+  applyPs1VertexSnap(vehicles.march.root)
+  applyPs1VertexSnap(vehicles.qrobus.root)
+  syncPs1Snap()
 
   let activeVehicleId: VehicleId = 'animo'
   let activeVehicle: PlayerVehicle = vehicles.animo
@@ -849,12 +861,27 @@ async function init() {
     { passive: true }
   )
 
+  ps1DitherToggle.checked = true
+  ps1QuantizeToggle.checked = true
+  ps1SnapToggle.checked = true
+  ps1DitherToggle.addEventListener('change', () => {
+    ps1PostMat.uniforms.uDitherEnabled.value = ps1DitherToggle.checked ? 1.0 : 0.0
+  })
+  ps1QuantizeToggle.addEventListener('change', () => {
+    ps1PostMat.uniforms.uQuantizeEnabled.value = ps1QuantizeToggle.checked ? 1.0 : 0.0
+  })
+  ps1SnapToggle.addEventListener('change', () => {
+    ps1SnapWanted = ps1SnapToggle.checked
+    syncPs1Snap()
+  })
+
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
     camera.updateProjectionMatrix()
     renderer.setSize(window.innerWidth, window.innerHeight)
     const nextPs1 = computePs1Size()
     ps1Target.setSize(nextPs1.width, nextPs1.height)
+    ps1PostMat.uniforms.uPs1Res.value.set(nextPs1.width, nextPs1.height)
   })
 
   // Initial mood & camera snap — Atardecer as the star atmosphere (ESTETICA.md Etapa 2)
