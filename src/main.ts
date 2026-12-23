@@ -155,17 +155,21 @@ async function init() {
   scene.add(sunLight)
   scene.add(sunLight.target)
 
-  // Rich Querétaro sky dome with procedural drifting cumulus clouds & night stars
+  // Rich Querétaro sky dome: 3-band dusk/night gradient, drifting clouds, moon & stars
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      topColor: { value: new THREE.Color('#2772c9') },
-      bottomColor: { value: new THREE.Color('#d8ebf9') },
-      cloudColor: { value: new THREE.Color('#ffffff') },
-      cloudShade: { value: new THREE.Color('#b6cce0') },
-      cloudOpacity: { value: 0.78 },
-      starOpacity: { value: 0.0 },
+      topColor: { value: new THREE.Color('#27204f') },
+      midColor: { value: new THREE.Color('#8e487a') },
+      bottomColor: { value: new THREE.Color('#ff934f') },
+      cloudColor: { value: new THREE.Color('#ffc495') },
+      cloudShade: { value: new THREE.Color('#5c3560') },
+      cloudOpacity: { value: 0.62 },
+      starOpacity: { value: 0.32 },
+      moonDir: { value: new THREE.Vector3(0.56, 0.31, -0.77).normalize() },
+      moonOpacity: { value: 0.85 },
+      moonColor: { value: new THREE.Color('#fff2d4') },
       uTime: { value: 0.0 }
     },
     vertexShader: `
@@ -178,11 +182,15 @@ async function init() {
     `,
     fragmentShader: `
       uniform vec3 topColor;
+      uniform vec3 midColor;
       uniform vec3 bottomColor;
       uniform vec3 cloudColor;
       uniform vec3 cloudShade;
       uniform float cloudOpacity;
       uniform float starOpacity;
+      uniform vec3 moonDir;
+      uniform float moonOpacity;
+      uniform vec3 moonColor;
       uniform float uTime;
       varying vec3 vLocalDir;
 
@@ -212,34 +220,45 @@ async function init() {
 
       void main() {
         vec3 d = normalize(vLocalDir);
-        float h = clamp(d.y * 1.45, 0.0, 1.0);
-        vec3 sky = mix(bottomColor, topColor, pow(h, 0.62));
+        float h = clamp(d.y, 0.0, 1.0);
+        // 3-stop atmospheric sky gradient (horizon -> mauve/lilac midband -> zenith)
+        vec3 lowToMid = mix(bottomColor, midColor, smoothstep(0.0, 0.30, h));
+        vec3 sky = mix(lowToMid, topColor, smoothstep(0.22, 0.82, h));
 
-        // Subtle sunlit horizon glow
-        float horizonGlow = pow(1.0 - clamp(d.y, 0.0, 1.0), 4.0) * 0.14;
+        // Warm low horizon haze band (Shenmue / Boku no Natsuyasumi feel)
+        float horizonGlow = pow(1.0 - clamp(d.y * 1.15, 0.0, 1.0), 4.2) * 0.22;
         sky += bottomColor * horizonGlow;
 
-        // Volumetric-feel drifting cumulus clouds across Querétaro sky
+        // Soft stars twinkling faintly at dusk and bright at night
+        if (starOpacity > 0.01 && d.y > 0.14) {
+          vec2 suv = floor(d.xz / (d.y + 0.22) * 110.0);
+          float st = hash(suv);
+          if (st > 0.9945) {
+            float twinkle = 0.72 + 0.28 * sin(uTime * 1.8 + st * 900.0);
+            sky += vec3(0.96, 0.94, 1.0) * starOpacity * twinkle * smoothstep(0.14, 0.48, d.y);
+          }
+        }
+
+        // Moon disc + gentle atmospheric halo
+        if (moonOpacity > 0.01 && d.y > 0.05) {
+          float md = dot(d, normalize(moonDir));
+          float halo = pow(clamp(md, 0.0, 1.0), 42.0) * 0.28 * moonOpacity;
+          float disc = smoothstep(0.9978, 0.9986, md) * moonOpacity;
+          sky += moonColor * halo;
+          sky = mix(sky, moonColor * 1.15, disc * 0.92);
+        }
+
+        // Volumetric-feel drifting cumulus clouds fading smoothly into the horizon mist
         if (d.y > 0.02) {
-          vec2 uv = d.xz / (d.y + 0.18) * 1.65;
+          vec2 uv = d.xz / (d.y + 0.20) * 1.55;
           uv += vec2(uTime * 0.0085, uTime * 0.0035);
           float n1 = fbm(uv);
           float n2 = fbm(uv * 2.1 - vec2(uTime * 0.004, 0.0));
-          float cloudMask = smoothstep(0.47, 0.75, n1 * 0.72 + n2 * 0.34);
-          // Fade clouds smoothly near the horizon so there is no hard seam
-          float elevFade = smoothstep(0.03, 0.24, d.y);
-          float shadeMix = smoothstep(0.45, 0.78, n2);
+          float cloudMask = smoothstep(0.49, 0.77, n1 * 0.72 + n2 * 0.34);
+          float elevFade = smoothstep(0.04, 0.26, d.y);
+          float shadeMix = smoothstep(0.44, 0.78, n2);
           vec3 cCol = mix(cloudShade, cloudColor, shadeMix);
           sky = mix(sky, cCol, cloudMask * elevFade * cloudOpacity);
-        }
-
-        // Crisp subtle stars at night
-        if (starOpacity > 0.01 && d.y > 0.1) {
-          vec2 suv = floor(d.xz / (d.y + 0.2) * 120.0);
-          float st = hash(suv);
-          if (st > 0.994) {
-            sky += vec3(0.95, 0.97, 1.0) * starOpacity * smoothstep(0.1, 0.4, d.y);
-          }
         }
 
         gl_FragColor = vec4(sky, 1.0);
@@ -451,62 +470,79 @@ async function init() {
   const applyTimeOfDay = (mode: TimeOfDay) => {
     timeOfDay = mode
     document.body.classList.toggle('theme-night', mode === 'night')
+    document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.time === mode)
+    })
 
     if (mode === 'day') {
-      skyMat.uniforms.topColor.value.set('#2270cc')
-      skyMat.uniforms.bottomColor.value.set('#d8ebf8')
-      skyMat.uniforms.cloudColor.value.set('#ffffff')
-      skyMat.uniforms.cloudShade.value.set('#b7cde2')
-      skyMat.uniforms.cloudOpacity.value = 0.82
+      skyMat.uniforms.topColor.value.set('#1c5eb8')
+      skyMat.uniforms.midColor.value.set('#5c9cd9')
+      skyMat.uniforms.bottomColor.value.set('#d4e4f2')
+      skyMat.uniforms.cloudColor.value.set('#fffaf0')
+      skyMat.uniforms.cloudShade.value.set('#9fb8d1')
+      skyMat.uniforms.cloudOpacity.value = 0.78
       skyMat.uniforms.starOpacity.value = 0.0
-      scene.fog = new THREE.FogExp2('#d8e6f2', 0.00036)
-      hemiLight.color.set('#f0f6ff')
-      hemiLight.groundColor.set('#c4a487')
-      hemiLight.intensity = 1.22
-      sunLight.color.set('#fff6e3')
-      sunLight.intensity = 2.45
-      renderer.toneMappingExposure = 1.12
+      skyMat.uniforms.moonOpacity.value = 0.0
+      scene.fog = new THREE.FogExp2('#cfdae4', 0.00052)
+      hemiLight.color.set('#f2f0ea')
+      hemiLight.groundColor.set('#b89373')
+      hemiLight.intensity = 1.12
+      sunLight.color.set('#fff0cf')
+      sunLight.intensity = 2.38
+      renderer.toneMappingExposure = 1.08
       city.buildingMat.emissiveIntensity = 0
-      city.lampGlowMat.emissiveIntensity = 0.08
+      city.lampGlowMat.emissive.set('#ffbd54')
+      city.lampGlowMat.emissiveIntensity = 0.06
       city.aqueductGlowMat.emissiveIntensity = 0
       for (const l of city.aqueductLights) l.intensity = 0
     } else if (mode === 'sunset') {
-      skyMat.uniforms.topColor.value.set('#373e72')
-      skyMat.uniforms.bottomColor.value.set('#f5945c')
-      skyMat.uniforms.cloudColor.value.set('#ffcf9e')
-      skyMat.uniforms.cloudShade.value.set('#995e6a')
-      skyMat.uniforms.cloudOpacity.value = 0.72
-      skyMat.uniforms.starOpacity.value = 0.08
-      scene.fog = new THREE.FogExp2('#df8e6a', 0.00056)
-      hemiLight.color.set('#ffc394')
-      hemiLight.groundColor.set('#7a5142')
-      hemiLight.intensity = 1.02
-      sunLight.color.set('#ff9b52')
-      sunLight.intensity = 2.45
-      renderer.toneMappingExposure = 1.08
-      city.buildingMat.emissiveIntensity = 0.52
-      city.lampGlowMat.emissiveIntensity = 1.6
-      city.aqueductGlowMat.emissiveIntensity = 1.6
-      for (const l of city.aqueductLights) l.intensity = 55
+      // Star mood (Etapa 2): Shenmue / Boku no Natsuyasumi dusk — indigo -> mauve -> warm peach
+      skyMat.uniforms.topColor.value.set('#221b4a')
+      skyMat.uniforms.midColor.value.set('#874272')
+      skyMat.uniforms.bottomColor.value.set('#ff8f47')
+      skyMat.uniforms.cloudColor.value.set('#ffbe8a')
+      skyMat.uniforms.cloudShade.value.set('#593059')
+      skyMat.uniforms.cloudOpacity.value = 0.62
+      skyMat.uniforms.starOpacity.value = 0.34
+      skyMat.uniforms.moonDir.value.set(0.56, 0.28, -0.78).normalize()
+      skyMat.uniforms.moonOpacity.value = 0.85
+      skyMat.uniforms.moonColor.value.set('#ffefd1')
+      scene.fog = new THREE.FogExp2('#a06374', 0.00118)
+      hemiLight.color.set('#c489b0')
+      hemiLight.groundColor.set('#50312c')
+      hemiLight.intensity = 0.88
+      sunLight.color.set('#ff9242')
+      sunLight.intensity = 2.65
+      renderer.toneMappingExposure = 1.05
+      city.buildingMat.emissiveIntensity = 0.85
+      city.lampGlowMat.emissive.set('#ff9a38')
+      city.lampGlowMat.emissiveIntensity = 2.4
+      city.aqueductGlowMat.emissiveIntensity = 2.2
+      for (const l of city.aqueductLights) l.intensity = 95
     } else {
-      // Night — illuminated Los Arcos & warm Centro Histórico windows!
-      skyMat.uniforms.topColor.value.set('#0b132b')
-      skyMat.uniforms.bottomColor.value.set('#222c4f')
-      skyMat.uniforms.cloudColor.value.set('#3a4870')
-      skyMat.uniforms.cloudShade.value.set('#18213d')
-      skyMat.uniforms.cloudOpacity.value = 0.42
-      skyMat.uniforms.starOpacity.value = 0.85
-      scene.fog = new THREE.FogExp2('#19213c', 0.00066)
-      hemiLight.color.set('#6a85c4')
-      hemiLight.groundColor.set('#2a2634')
-      hemiLight.intensity = 0.96
-      sunLight.color.set('#9fc0f5')
-      sunLight.intensity = 0.95
-      renderer.toneMappingExposure = 1.2
-      city.buildingMat.emissiveIntensity = 1.15
-      city.lampGlowMat.emissiveIntensity = 2.8
-      city.aqueductGlowMat.emissiveIntensity = 2.8
-      for (const l of city.aqueductLights) l.intensity = 155
+      // Night (Etapa 2): deep violet-navy sky, crisp moon, dense purple mist & sodium-vapor amber lamps
+      skyMat.uniforms.topColor.value.set('#080818')
+      skyMat.uniforms.midColor.value.set('#1c1638')
+      skyMat.uniforms.bottomColor.value.set('#432a52')
+      skyMat.uniforms.cloudColor.value.set('#4c3a63')
+      skyMat.uniforms.cloudShade.value.set('#19132e')
+      skyMat.uniforms.cloudOpacity.value = 0.44
+      skyMat.uniforms.starOpacity.value = 0.92
+      skyMat.uniforms.moonDir.value.set(0.52, 0.38, -0.76).normalize()
+      skyMat.uniforms.moonOpacity.value = 0.96
+      skyMat.uniforms.moonColor.value.set('#eef0ff')
+      scene.fog = new THREE.FogExp2('#241a38', 0.00135)
+      hemiLight.color.set('#6e68ab')
+      hemiLight.groundColor.set('#2c1d2e')
+      hemiLight.intensity = 0.84
+      sunLight.color.set('#8f9be0')
+      sunLight.intensity = 0.72
+      renderer.toneMappingExposure = 1.18
+      city.buildingMat.emissiveIntensity = 1.48
+      city.lampGlowMat.emissive.set('#ff972c')
+      city.lampGlowMat.emissiveIntensity = 3.6
+      city.aqueductGlowMat.emissiveIntensity = 3.2
+      for (const l of city.aqueductLights) l.intensity = 195
     }
   }
 
@@ -811,8 +847,8 @@ async function init() {
     ps1Target.setSize(nextPs1.width, nextPs1.height)
   })
 
-  // Initial mood & camera snap
-  applyTimeOfDay('day')
+  // Initial mood & camera snap — Atardecer as the star atmosphere (ESTETICA.md Etapa 2)
+  applyTimeOfDay('sunset')
   activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
   activeVehicle.root.rotation.y = vehicle.yaw
   locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
@@ -963,7 +999,7 @@ async function init() {
     // Keep shadow frustum & sky dome centered on truck for crisp shadows everywhere in Querétaro
     skyDome.position.set(vehicle.x, 0, vehicle.z)
     if (timeOfDay === 'day') sunOffset.set(110, 128, 125) // Warm SE sun directly illuminating Los Arcos & Centro facades!
-    else if (timeOfDay === 'sunset') sunOffset.set(-145, 38, 68)
+    else if (timeOfDay === 'sunset') sunOffset.set(-185, 28, 72) // Low warm sun for long dramatic dusk shadows
     else sunOffset.set(-60, 110, -75)
 
     sunLight.position.set(vehicle.x + sunOffset.x, sunOffset.y, vehicle.z + sunOffset.z)
