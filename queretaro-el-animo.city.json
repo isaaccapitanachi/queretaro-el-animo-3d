@@ -4,13 +4,15 @@
   "state": "Querétaro",
   "kind": "game",
   "center": [-100.385, 20.593],
-  "summary": "Recorre Los Arcos, Bernardo Quintana, Alameda Hidalgo, Gómez Morín y el Centro Histórico de Querétaro en la camioneta de El Ánimo, un March '13 o un QroBus.",
+  "summary": "Recorre Santiago de Querétaro (Los Arcos, paso deprimido Bernardo Quintana, Alameda Hidalgo, Gómez Morín, Péndulo de Foucault, Estadio Olímpico y Centro Histórico) con estética PS1 sobre datos reales de OSM, INEGI DENUE, relieve DEM, alturas WSF3D, ortofoto Esri y 8 modelos héroe en Blender 4.5.",
   "stats": {
     "edificios": "6,712",
     "arcos": "74",
-    "calles": "1,158"
+    "calles": "1,158",
+    "negocios_denue": "512",
+    "modelos_blender": "8"
   },
-  "engine": "Three.js + Vite",
+  "engine": "Three.js + TypeScript + Vite + Blender 4.5",
   "live_url": "https://queretaro-en-3d.vercel.app/",
   "repo_url": "https://github.com/isaaccapitanachi/queretaro-en-3d",
   "author": {
@@ -18,7 +20,14 @@
     "handle": "@isaaccapitanachi",
     "github": "https://github.com/isaaccapitanachi"
   },
-  "data_sources": ["OpenStreetMap"],
+  "data_sources": [
+    "OpenStreetMap",
+    "INEGI DENUE",
+    "AWS Open Data Terrain Tiles",
+    "Open-Meteo (Copernicus DEM)",
+    "DLR WSF3D V02",
+    "Esri World Imagery"
+  ],
   "license": "MIT",
   "status": "live"
 }

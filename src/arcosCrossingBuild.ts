@@ -460,29 +460,42 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
   }
 
   const addRetainingWall = (pCenter: number, q0: number, q1: number) => {
-    const len = q1 - q0
-    const h = wallTop + 3.98
-    addBox(0.5, h, len, pCenter, BQ_FLOOR_Y + h / 2, (q0 + q1) / 2, canteraMat, { stone: true })
-    addBox(0.74, 0.12, len + 0.04, pCenter, wallTop + 0.06, (q0 + q1) / 2, pinkLightMat)
-    addRailingAtP(pCenter, q0 + 0.9, q1 - 0.9, wallTop + 0.12, 0.66)
+    const bQ0 = BQ_BRIDGE.qMin
+    const bQ1 = BQ_BRIDGE.qMax
+    const drawExposedSegment = (sa: number, sb: number) => {
+      if (sb <= sa + 0.05) return
+      const len = sb - sa
+      const h = wallTop + 3.98
+      addBox(0.5, h, len, pCenter, BQ_FLOOR_Y + h / 2, (sa + sb) / 2, canteraMat, { stone: true })
+      addBox(0.74, 0.12, len + 0.04, pCenter, wallTop + 0.06, (sa + sb) / 2, pinkLightMat)
+      if (len > 1.8) addRailingAtP(pCenter, sa + 0.6, sb - 0.6, wallTop + 0.12, 0.66)
+      addPolyCollider(pCenter - 0.4, pCenter + 0.4, sa, sb)
+    }
+    // Split around the Calzada de los Arcos bridge span [bQ0, bQ1] so ZERO wall,
+    // coping, railing, or 2D collider blocks east-west traffic across the bridge deck!
+    if (q0 < bQ0) drawExposedSegment(q0, Math.min(q1, bQ0))
+    const u0 = Math.max(q0, bQ0)
+    const u1 = Math.min(q1, bQ1)
+    if (u1 > u0 + 0.05) {
+      // Underground tunnel wall beneath the bridge deck (stops flush at deckBottomY, NO collider!)
+      const deckBot = -0.16
+      const uh = deckBot - BQ_FLOOR_Y
+      addBox(0.5, uh, u1 - u0, pCenter, BQ_FLOOR_Y + uh / 2, (u0 + u1) / 2, canteraMat, { stone: true })
+    }
+    if (q1 > bQ1) drawExposedSegment(Math.max(q0, bQ1), q1)
   }
-  // West wall: straight along the entire corridor
+  // West wall: full trench tunnel wall underground, open across bridge deck
   addRetainingWall(WEST_WALL_P, BQ_HOLE.qMin, BQ_HOLE.qMax)
-  addPolyCollider(WEST_WALL_P - 0.4, WEST_WALL_P + 0.4, BQ_HOLE.qMin, BQ_HOLE.qMax)
-  // East wall: steps inward south of the north portal
+  // East wall: steps inward south of the north portal, open across bridge deck
   addRetainingWall(EAST_WALL_P_NORTH, BQ_HOLE.qMin, EAST_WALL_SPLIT_Q)
-  addPolyCollider(EAST_WALL_P_NORTH - 0.4, EAST_WALL_P_NORTH + 0.4, BQ_HOLE.qMin, EAST_WALL_SPLIT_Q)
   addRetainingWall(EAST_WALL_P_SOUTH, EAST_WALL_SPLIT_Q, BQ_HOLE.qMax)
-  addPolyCollider(EAST_WALL_P_SOUTH - 0.4, EAST_WALL_P_SOUTH + 0.4, EAST_WALL_SPLIT_Q, BQ_HOLE.qMax)
-  // Return wall closing the east notch where the corridor narrows south of the bridge
+  // Return wall closing the east notch UNDER the bridge deck ONLY (zero protrusion or collider above deck!)
   {
     const rwP0 = EAST_WALL_P_SOUTH
     const rwP1 = EAST_WALL_P_NORTH
-    const rwH = wallTop + 3.98
+    const deckBot = -0.16
+    const rwH = deckBot - BQ_FLOOR_Y
     addBox(rwP1 - rwP0 + 0.3, rwH, 0.5, (rwP0 + rwP1) / 2, BQ_FLOOR_Y + rwH / 2, EAST_WALL_SPLIT_Q + 0.05, canteraMat, { stone: true })
-    addBox(rwP1 - rwP0 + 0.4, 0.12, 0.74, (rwP0 + rwP1) / 2, wallTop + 0.06, EAST_WALL_SPLIT_Q + 0.05, pinkLightMat)
-    addRailingAtQ(EAST_WALL_SPLIT_Q + 0.05, rwP0 + 0.5, rwP1 - 0.5, wallTop + 0.12, 0.66)
-    addPolyCollider(rwP0, rwP1, EAST_WALL_SPLIT_Q - 0.3, EAST_WALL_SPLIT_Q + 0.4)
   }
 
   // Bridge over BQ (Calzada de los Arcos + aqueduct)
@@ -499,14 +512,65 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
   addBox(bCw + 0.2, fasciaH, 0.38, bCp, 0.02 - fasciaH / 2, BQ_BRIDGE.qMin - 0.02, pinkLightMat, { stone: true })
   addBox(bCw + 0.2, fasciaH, 0.38, bCp, 0.02 - fasciaH / 2, BQ_BRIDGE.qMax + 0.02, pinkLightMat, { stone: true })
 
-  // Bridge parapets: pink cantera base + black iron railing
-  const addParapetAtQ = (q: number, p0: number, p1: number) => {
+  // Clean structural transverse soffit girders & warm sodium-vapor tunnel strip lights under the bridge!
+  for (let gq = BQ_BRIDGE.qMin + 3.0; gq < BQ_BRIDGE.qMax - 1.5; gq += 6.8) {
+    addBox(bCw - 0.6, 0.24, 0.48, bCp, deckBottomY - 0.12, gq, concreteMat, { cast: false })
+  }
+  const underpassLightMat = new THREE.MeshStandardMaterial({
+    color: 0xffe8b5,
+    emissive: 0xffb84d,
+    emissiveIntensity: 1.5,
+    roughness: 0.2
+  })
+  for (const laneSide of [-1, 1] as const) {
+    for (let lq = BQ_BRIDGE.qMin + 3.2; lq < BQ_BRIDGE.qMax - 2.0; lq += 6.8) {
+      const lp = bqLaneCenter(lq, laneSide)
+      addBox(0.28, 0.08, 3.6, lp, deckBottomY - 0.05, lq, underpassLightMat, { cast: false })
+    }
+  }
+  // Subtle concrete dado safety trim along tunnel walls for clear night depth perception
+  addBox(0.14, 0.28, bCd - 0.6, WEST_WALL_P + 0.28, BQ_FLOOR_Y + 1.15, bCq, concreteMat, { cast: false })
+  addBox(0.14, 0.28, bCd - 0.6, EAST_WALL_P_SOUTH - 0.28, BQ_FLOOR_Y + 1.15, bCq, concreteMat, { cast: false })
+
+  // Subtle dashed lane arrows leading northbound & southbound cleanly beneath the bridge!
+  const addArrow = (p: number, q: number, dirQ: 1 | -1) => {
+    const y = bqTrenchSurfaceY(q) + 0.035
+    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 3.2), whiteLineMat)
+    shaft.rotation.x = -Math.PI / 2
+    shaft.position.set(p, y, q)
+    frame.add(shaft)
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.35, 3), whiteLineMat)
+    head.rotation.x = dirQ > 0 ? Math.PI / 2 : -Math.PI / 2
+    head.scale.set(1.0, 1.0, 0.06)
+    head.position.set(p, y, q + dirQ * 2.15)
+    frame.add(head)
+  }
+  for (const q of [-42, -28]) {
+    addArrow(bqLaneCenter(q, -1), q, 1)
+    addArrow(bqLaneCenter(q, 1), q, -1)
+  }
+  for (const q of [22, 40]) {
+    addArrow(bqLaneCenter(q, -1), q, 1)
+    addArrow(bqLaneCenter(q, 1), q, -1)
+  }
+
+  // Clean asphalt resurfacing & dashed lane markings across the unobstructed bridge deck
+  addBox(bCw + 1.0, 0.06, 26.0, bCp, 0.08, -2.0, asphaltMat, { cast: false })
+  for (let mp = BQ_BRIDGE.pMin + 2.0; mp < BQ_BRIDGE.pMax - 2.0; mp += 7.5) {
+    addBox(3.4, 0.02, 0.16, mp, 0.125, -2.0, yellowLineMat, { cast: false })
+    addBox(3.0, 0.02, 0.12, mp, 0.125, -8.5, whiteLineMat, { cast: false })
+    addBox(3.0, 0.02, 0.12, mp, 0.125, 4.5, whiteLineMat, { cast: false })
+  }
+
+  // Bridge parapets: pink cantera base + black iron railing strictly along outer N/S edges.
+  // Keep 2D colliders strictly CLEAR of the sunken BQ carriageway mouths so cars pass freely under the bridge!
+  const addParapetAtQ = (q: number, p0: number, p1: number, withCollider = true) => {
     const len = p1 - p0
     const cp = (p0 + p1) / 2
     addBox(len, 0.94, 0.42, cp, 0.05 + 0.47, q, canteraMat, { stone: true })
     addBox(len + 0.08, 0.13, 0.58, cp, 0.05 + 0.94 + 0.065, q, pinkLightMat)
     addRailingAtQ(q, p0 + 0.2, p1 - 0.2, 0.05 + 1.07, 0.68)
-    addPolyCollider(p0, p1, q - 0.36, q + 0.36)
+    if (withCollider) addPolyCollider(p0, p1, q - 0.36, q + 0.36)
   }
   // North edge: open over both carriageway mouths so BQ traffic can dive under the bridge
   const nQ = BQ_BRIDGE.qMin
@@ -517,9 +581,9 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
   addParapetAtQ(nQ + 0.3, BQ_BRIDGE.pMin + 0.3, northOpenWestL)
   addParapetAtQ(nQ + 0.3, northOpenWestR, northOpenEastL)
   addParapetAtQ(nQ + 0.3, northOpenEastR, BQ_BRIDGE.pMax - 0.3)
-  // South edge: open at the esplanade entrance between the two carriageways
-  addParapetAtQ(BQ_BRIDGE.qMax - 0.3, BQ_BRIDGE.pMin + 0.3, BQ_ESPLANADE.pMin - 0.1)
-  addParapetAtQ(BQ_BRIDGE.qMax - 0.3, BQ_ESPLANADE.pMax + 0.1, BQ_BRIDGE.pMax - 0.3)
+  // South edge: continuous overhead parapet above sunken BQ tunnel (NO 2D collider blocking the lanes below!)
+  addParapetAtQ(BQ_BRIDGE.qMax - 0.3, BQ_BRIDGE.pMin + 0.3, BQ_ESPLANADE.pMin - 0.1, false)
+  addParapetAtQ(BQ_BRIDGE.qMax - 0.3, BQ_ESPLANADE.pMax + 0.1, BQ_BRIDGE.pMax - 0.3, false)
 
   // -------------------------------------------------------------------------
   // 3. Central median under the bridge + diamond-paved esplanade with fountain
@@ -557,24 +621,27 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
     frame.add(bush)
   }
 
-  // Single collider polygon for the whole central island (median core + esplanade + abutment)
-  const centerPolyLocal: Vec2[] = [
+  // Split central island colliders strictly NORTH and SOUTH of the Calzada bridge deck
+  // so ZERO invisible 2D collider blocks east-west traffic across q ∈ [BQ_BRIDGE.qMin, BQ_BRIDGE.qMax]!
+  const northMedianPolyLocal: Vec2[] = [
     [coreL(BQ_HOLE.qMin), BQ_HOLE.qMin],
-    [coreL(0), 0],
-    [coreL(BQ_BRIDGE.qMax), BQ_BRIDGE.qMax],
-    [eBoxL, eQ0],
+    [coreL(BQ_BRIDGE.qMin - 0.5), BQ_BRIDGE.qMin - 0.5],
+    [coreR(BQ_BRIDGE.qMin - 0.5), BQ_BRIDGE.qMin - 0.5],
+    [coreR(BQ_HOLE.qMin), BQ_HOLE.qMin]
+  ]
+  addPolyColliderWorld(northMedianPolyLocal.map(([p, q]) => bqUnloc(p, q)))
+
+  const southEsplanadePolyLocal: Vec2[] = [
+    [eBoxL, eQ0 + 0.2],
     [eBoxL, eQ1],
     [abL, abQ0],
     [abL, abQ1],
     [abR, abQ1],
     [abR, abQ0],
     [eBoxR, eQ1],
-    [eBoxR, eQ0],
-    [coreR(BQ_BRIDGE.qMax), BQ_BRIDGE.qMax],
-    [coreR(0), 0],
-    [coreR(BQ_HOLE.qMin), BQ_HOLE.qMin]
+    [eBoxR, eQ0 + 0.2]
   ]
-  addPolyColliderWorld(centerPolyLocal.map(([p, q]) => bqUnloc(p, q)))
+  addPolyColliderWorld(southEsplanadePolyLocal.map(([p, q]) => bqUnloc(p, q)))
 
   // Diamond paving top
   const paveW = BQ_ESPLANADE.pMax - BQ_ESPLANADE.pMin
@@ -800,18 +867,22 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
   // -------------------------------------------------------------------------
   // 4. Sidewalks, street trees, medians
   // -------------------------------------------------------------------------
-  // West sidewalk between the retaining wall and the west lateral street
+  // West sidewalk strictly NORTH and SOUTH of the Calzada bridge deck (zero curb/hedge/tree blocking Calzada!)
   const westWalkQ0 = BQ_HOLE.qMin
   const westWalkQ1 = BQ_HOLE.qMax
-  addBox(2.1, 0.14, westWalkQ1 - westWalkQ0, -24.95, 0.07, (westWalkQ0 + westWalkQ1) / 2, pinkLightMat, { cast: false })
-  // East sidewalk (south of the north portal where the lateral widens)
+  const bridgePadN = BQ_BRIDGE.qMin - 0.8
+  const bridgePadS = BQ_BRIDGE.qMax + 0.8
+  addBox(2.1, 0.14, bridgePadN - westWalkQ0, -24.95, 0.07, (westWalkQ0 + bridgePadN) / 2, pinkLightMat, { cast: false })
+  addBox(2.1, 0.14, westWalkQ1 - bridgePadS, -24.95, 0.07, (bridgePadS + westWalkQ1) / 2, pinkLightMat, { cast: false })
+  // East sidewalk (south of the bridge deck where the lateral widens)
   addBox(3.2, 0.14, 58.4, 23.4, 0.07, 38.8, pinkLightMat, { cast: false })
   for (let q = -54; q <= 62; q += 13) {
-    addTree(-24.95, q, 0.82, 0.1, 0)
-    if (q >= 14) addTree(22.85, q, 0.82, 0.1, 0)
+    if (q < bridgePadN - 2 || q > bridgePadS + 2) addTree(-24.95, q, 0.82, 0.1, 0)
+    if (q >= bridgePadS + 2) addTree(22.85, q, 0.82, 0.1, 0)
   }
-  // Small clipped hedges along the outer sidewalk edge
+  // Small clipped hedges strictly outside the Calzada bridge mouth!
   for (let q0 = -34.5; q0 <= 58; q0 += 13) {
+    if (q0 > bridgePadN - 4 && q0 < bridgePadS + 4) continue
     const wh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.46, 6.5), hedgeMat)
     wh.position.set(-25.75, 0.34, q0)
     frame.add(wh)

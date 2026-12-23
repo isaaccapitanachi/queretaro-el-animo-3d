@@ -13,6 +13,7 @@ export interface StreetLifeWorld {
 }
 
 interface StreetPedestrian {
+  kind: 'walker' | 'vendor' | 'seated' | 'kid'
   x0: number
   z0: number
   dx: number
@@ -23,6 +24,18 @@ interface StreetPedestrian {
   speed: number
   phase: number
   baseY: number
+  scale: number
+  fixedYaw?: number
+  // For running kids looping playfully inside open plazas
+  loopRx?: number
+  loopRz?: number
+  figure8?: boolean
+}
+
+interface BenchSpot {
+  x: number
+  z: number
+  yaw: number
 }
 
 interface PlacedPole {
@@ -880,6 +893,7 @@ function buildStreetStalls(
   canopyMat: THREE.MeshStandardMaterial
   glowMat: THREE.MeshBasicMaterial
   glowMesh: THREE.Mesh | null
+  accepted: StallSpot[]
 } {
   const group = new THREE.Group()
   group.name = 'streetlife-puestos'
@@ -1196,7 +1210,106 @@ function buildStreetStalls(
     group.add(glowMesh)
   }
 
-  return { group, bulbMat, bannerMat, canopyMat, glowMat, glowMesh }
+  return { group, bulbMat, bannerMat, canopyMat, glowMat, glowMesh, accepted }
+}
+
+/** Builds compact colonial wood-and-iron plaza benches around Centro & Alameda plazas */
+function buildColonialBenches(
+  data: CityData,
+  checker: CitySpatialChecker,
+  stalls: StallSpot[],
+  sampleY: (x: number, z: number) => number
+): { group: THREE.Group; benches: BenchSpot[] } {
+  const group = new THREE.Group()
+  group.name = 'streetlife-benches'
+
+  const lm = data.landmarks
+  const candidates: BenchSpot[] = [
+    // Jardín Zenea perimeter
+    { x: -758, z: -26, yaw: 0.0 },
+    { x: -724, z: -26, yaw: 0.0 },
+    { x: -756, z: 24, yaw: Math.PI },
+    { x: -720, z: 18, yaw: Math.PI * 0.5 },
+    { x: -762, z: -2, yaw: -Math.PI * 0.5 },
+    // Plaza de Armas
+    { x: -502, z: -14, yaw: 0.35 },
+    { x: -468, z: -12, yaw: -0.35 },
+    { x: -480, z: 24, yaw: Math.PI + 0.25 },
+    // Jardín de la Corregidora
+    { x: -714, z: -90, yaw: 0.15 },
+    { x: -694, z: -112, yaw: Math.PI - 0.15 },
+    // Plaza Fundadores / Barrio de la Cruz
+    { x: lm.fundadores[0] + 10, z: lm.fundadores[1] - 8, yaw: 0.3 },
+    { x: lm.fundadores[0] + 22, z: lm.fundadores[1] + 10, yaw: -1.4 },
+    { x: 102, z: 32, yaw: 0.5 },
+    // Alameda Hidalgo inner walkways (along cardinal/diagonal stone walks)
+    { x: -348, z: 622, yaw: 0.36 },
+    { x: -292, z: 602, yaw: 0.36 },
+    { x: -236, z: 582, yaw: 0.36 },
+    { x: -358, z: 486, yaw: Math.PI + 0.36 },
+    { x: -272, z: 454, yaw: Math.PI + 0.36 },
+    { x: -242, z: 540, yaw: -1.2 },
+    { x: -352, z: 562, yaw: 1.94 }
+  ]
+
+  const benches: BenchSpot[] = []
+  const offsets: Vec2[] = [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]
+  for (const c of candidates) {
+    for (const [ox, oz] of offsets) {
+      const bx = c.x + ox
+      const bz = c.z + oz
+      if (isInBQExclusion(bx, bz)) continue
+      if (!checker.clearOfRoads(bx, bz, 1.8, true)) continue
+      if (!checker.clearOfBuildings(bx, bz, 1.8)) continue
+      if (!checker.clearOfAcueducto(bx, bz, 3.8)) continue
+      if (!checker.clearOfFountains(bx, bz)) continue
+      if (!checker.clearOfTrees(bx, bz, 1.4)) continue
+      if (stalls.some((s) => Math.hypot(bx - s.x, bz - s.z) < 3.4)) continue
+      if (benches.some((b) => Math.hypot(bx - b.x, bz - b.z) < 4.4)) continue
+      benches.push({ x: bx, z: bz, yaw: c.yaw })
+      break
+    }
+  }
+
+  const woodBatch = new GeometryBatch(true)
+  const ironBatch = new GeometryBatch(true)
+  for (const b of benches) {
+    const gy = sampleY(b.x, b.z) + 0.08
+    const cosY = Math.cos(b.yaw)
+    const sinY = Math.sin(b.yaw)
+    // Colonial wooden seat & backrest slats
+    woodBatch.pushBox(0, gy + 0.44, 0.02, 1.82, 0.07, 0.48, cosY, sinY, b.x, b.z, [0.58, 0.36, 0.20])
+    woodBatch.pushBox(0, gy + 0.72, -0.22, 1.82, 0.14, 0.06, cosY, sinY, b.x, b.z, [0.54, 0.33, 0.18])
+    woodBatch.pushBox(0, gy + 0.90, -0.25, 1.82, 0.14, 0.06, cosY, sinY, b.x, b.z, [0.60, 0.38, 0.22])
+    // Wrought-iron legs (embedded -0.25m for sloped plazas) & armrests
+    for (const lx of [-0.78, 0.0, 0.78]) {
+      ironBatch.pushBox(lx, gy + 0.10, 0.16, 0.08, 0.70, 0.08, cosY, sinY, b.x, b.z, [0.14, 0.16, 0.17])
+      ironBatch.pushBox(lx, gy + 0.34, -0.20, 0.08, 1.18, 0.08, cosY, sinY, b.x, b.z, [0.14, 0.16, 0.17])
+    }
+    for (const lx of [-0.84, 0.84]) {
+      ironBatch.pushBox(lx, gy + 0.62, -0.02, 0.06, 0.05, 0.46, cosY, sinY, b.x, b.z, [0.14, 0.16, 0.17])
+    }
+  }
+
+  if (woodBatch.pos.length > 0) {
+    const wm = new THREE.Mesh(
+      woodBatch.toGeometry(),
+      new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), vertexColors: true, roughness: 0.88 })
+    )
+    wm.castShadow = true
+    wm.receiveShadow = true
+    group.add(wm)
+  }
+  if (ironBatch.pos.length > 0) {
+    const im = new THREE.Mesh(
+      ironBatch.toGeometry(),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.58 })
+    )
+    im.castShadow = true
+    group.add(im)
+  }
+
+  return { group, benches }
 }
 
 /** Builds overhead papel picado banners & festoon string lights above Centro pedestrian streets */
@@ -1376,10 +1489,12 @@ function buildPapelPicadoAndFestoons(
   return { group, festoonBulbMat, papelMesh }
 }
 
-/** Instanced strolling pedestrians strictly on verified plazas & pedestrian walkways */
+/** Unified instanced crowd: walkers, stall vendors, seated bench locals & running plaza kids */
 function buildInstancedPedestrians(
   data: CityData,
   checker: CitySpatialChecker,
+  stalls: StallSpot[],
+  benches: BenchSpot[],
   sampleY: (x: number, z: number) => number
 ): {
   group: THREE.Group
@@ -1389,43 +1504,62 @@ function buildInstancedPedestrians(
   group.name = 'streetlife-pedestrians'
 
   const lm = data.landmarks
+  const aq = data.landmarks.acueducto_line
+  const p1 = aq[1], p2 = aq[2]
+  const aqLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+  const aux = (p2[0] - p1[0]) / aqLen
+  const auz = (p2[1] - p1[1]) / aqLen
+  const anx = -auz
+  const anz = aux
+
   const routes: { x0: number; z0: number; x1: number; z1: number; count: number; baseY?: number }[] = [
     // Jardín Zenea inner walkways
-    { x0: -764, z0: -32, x1: -720, z1: -32, count: 4, baseY: 0.08 },
-    { x0: -762, z0: 30, x1: -718, z1: 30, count: 4, baseY: 0.08 },
-    { x0: -712, z0: -26, x1: -712, z1: 26, count: 3, baseY: 0.08 },
+    { x0: -764, z0: -32, x1: -720, z1: -32, count: 5, baseY: 0.08 },
+    { x0: -766, z0: 28, x1: -726, z1: 28, count: 4, baseY: 0.08 },
+    { x0: -744, z0: -20, x1: -744, z1: 20, count: 4, baseY: 0.08 },
+    { x0: -718, z0: -22, x1: -718, z1: 18, count: 3, baseY: 0.08 },
     // Plaza de Armas perimeter
-    { x0: -502, z0: -22, x1: -468, z1: -22, count: 3, baseY: 0.08 },
-    { x0: -498, z0: 20, x1: -462, z1: 12, count: 3, baseY: 0.08 },
-    // Jardín de la Corregidora
-    { x0: -724, z0: -92, x1: -692, z1: -98, count: 3, baseY: 0.08 },
+    { x0: -502, z0: -22, x1: -468, z1: -22, count: 4, baseY: 0.08 },
+    { x0: -498, z0: 20, x1: -462, z1: 12, count: 4, baseY: 0.08 },
+    { x0: -462, z0: -14, x1: -462, z1: 12, count: 3, baseY: 0.08 },
+    // Jardín de la Corregidora & Jardín del Arte
+    { x0: -724, z0: -92, x1: -692, z1: -98, count: 4, baseY: 0.08 },
+    { x0: -574, z0: 118, x1: -552, z1: 132, count: 3, baseY: 0.08 },
+    // Plaza Fundadores / Barrio de la Cruz
+    { x0: lm.fundadores[0] - 12, z0: lm.fundadores[1] - 8, x1: lm.fundadores[0] + 24, z1: lm.fundadores[1] + 8, count: 4, baseY: 0.08 },
+    { x0: 98, z0: 24, x1: 128, z1: 38, count: 3, baseY: 0.08 },
     // Mercado de la Cruz plaza apron
     { x0: lm.mercado_cruz[0] - 20, z0: lm.mercado_cruz[1] - 12, x1: lm.mercado_cruz[0] + 18, z1: lm.mercado_cruz[1] - 12, count: 4, baseY: 0.08 },
     { x0: lm.mercado_cruz[0] - 18, z0: lm.mercado_cruz[1] + 14, x1: lm.mercado_cruz[0] + 14, z1: lm.mercado_cruz[1] + 14, count: 3, baseY: 0.08 },
-    // Alameda Hidalgo inner walkways (north & south stone promenades)
-    { x0: -395, z0: 660, x1: -195, z1: 582, count: 4, baseY: 0.08 },
-    { x0: -412, z0: 472, x1: -215, z1: 398, count: 4, baseY: 0.08 }
+    // Alameda Hidalgo inner walkways (north, central & south stone promenades)
+    { x0: -395, z0: 660, x1: -195, z1: 582, count: 6, baseY: 0.08 },
+    { x0: -412, z0: 472, x1: -215, z1: 398, count: 5, baseY: 0.08 },
+    { x0: -362, z0: 545, x1: -232, z1: 590, count: 5, baseY: 0.08 },
+    { x0: -318, z0: 452, x1: -268, z1: 608, count: 4, baseY: 0.08 },
+    // Calzada de los Arcos wide stone sidewalks (well clear of carriageways & BQ exclusion)
+    { x0: p1[0] + aux * 95 + anx * 16.5, z0: p1[1] + auz * 95 + anz * 16.5, x1: p1[0] + aux * 420 + anx * 16.5, z1: p1[1] + auz * 420 + anz * 16.5, count: 6, baseY: 0.08 },
+    { x0: p1[0] + aux * 110 - anx * 17.5, z0: p1[1] + auz * 110 - anz * 17.5, x1: p1[0] + aux * 430 - anx * 17.5, z1: p1[1] + auz * 430 - anz * 17.5, count: 5, baseY: 0.08 }
   ]
 
-  // Also add strollers directly along verified Centro pedestrian andadores (k === 'D')
+  // Also add lively strollers directly along verified Centro pedestrian andadores (k === 'D')
   for (const r of data.roads) {
     if (r.k !== 'D' || r.p.length < 2) continue
     for (let i = 0; i < r.p.length - 1; i++) {
       const a = r.p[i], b = r.p[i + 1]
       const mx = (a[0] + b[0]) * 0.5
       const mz = (a[1] + b[1]) * 0.5
-      if (mx < -840 || mx > -390 || mz < -160 || mz > 130) continue
+      if (mx < -860 || mx > -370 || mz < -175 || mz > 145) continue
       const len = Math.hypot(b[0] - a[0], b[1] - a[1])
-      if (len < 22) continue
+      if (len < 18) continue
       routes.push({ x0: a[0], z0: a[1], x1: b[0], z1: b[1], count: 2, baseY: 0.092 })
-      if (routes.length >= 18) break
+      if (routes.length >= 36) break
     }
-    if (routes.length >= 18) break
+    if (routes.length >= 36) break
   }
 
   const peds: StreetPedestrian[] = []
   for (const rt of routes) {
-    if (!checker.isSegmentClearOfMajorRoads(rt.x0, rt.z0, rt.x1, rt.z1, 1.5)) continue
+    if (!checker.isSegmentClearOfMajorRoads(rt.x0, rt.z0, rt.x1, rt.z1, 1.4)) continue
     const dx = rt.x1 - rt.x0
     const dz = rt.z1 - rt.z0
     const len = Math.hypot(dx, dz)
@@ -1435,6 +1569,7 @@ function buildInstancedPedestrians(
     for (let i = 0; i < rt.count; i++) {
       const idx = peds.length
       peds.push({
+        kind: 'walker',
         x0: rt.x0,
         z0: rt.z0,
         dx: ndx,
@@ -1444,7 +1579,103 @@ function buildInstancedPedestrians(
         dir: idx % 2 === 0 ? 1 : -1,
         speed: 1.05 + (idx % 4) * 0.14,
         phase: idx * 1.37,
-        baseY: rt.baseY ?? 0.08
+        baseY: rt.baseY ?? 0.08,
+        scale: 0.96 + (idx % 3) * 0.04
+      })
+    }
+  }
+
+  // Vendors (comerciantes) standing directly behind every accepted puesto callejero
+  for (let i = 0; i < stalls.length; i++) {
+    const s = stalls[i]
+    const cosY = Math.cos(s.yaw)
+    const sinY = Math.sin(s.yaw)
+    const lx = (i % 2 === 0 ? -0.35 : 0.35)
+    const lz = -0.82
+    const vx = s.x + lx * cosY + lz * sinY
+    const vz = s.z - lx * sinY + lz * cosY
+    peds.push({
+      kind: 'vendor',
+      x0: vx,
+      z0: vz,
+      dx: 0,
+      dz: 0,
+      len: 1,
+      dist: 0,
+      dir: 1,
+      speed: 0,
+      phase: i * 1.9,
+      baseY: 0.085,
+      scale: 1.0,
+      fixedYaw: s.yaw
+    })
+  }
+
+  // Seated locals resting on colonial plaza benches (1-2 per bench)
+  for (let i = 0; i < benches.length; i++) {
+    const b = benches[i]
+    const cosY = Math.cos(b.yaw)
+    const sinY = Math.sin(b.yaw)
+    const seatOffsets = i % 3 === 0 ? [0.0] : [-0.46, 0.46]
+    for (const sx of seatOffsets) {
+      const px = b.x + sx * cosY + 0.08 * sinY
+      const pz = b.z - sx * sinY + 0.08 * cosY
+      peds.push({
+        kind: 'seated',
+        x0: px,
+        z0: pz,
+        dx: 0,
+        dz: 0,
+        len: 1,
+        dist: 0,
+        dir: 1,
+        speed: 0,
+        phase: (i * 3 + sx) * 1.4,
+        baseY: 0.08,
+        scale: 0.98,
+        fixedYaw: b.yaw
+      })
+    }
+  }
+
+  // Running kids (niños corriendo) playing in open Jardín Zenea & Plaza de Armas clearings
+  const kidLoops: { cx: number; cz: number; rx: number; rz: number; figure8: boolean; count: number }[] = [
+    { cx: -738, cz: -8, rx: 5.2, rz: 4.0, figure8: false, count: 3 },
+    { cx: -746, cz: 14, rx: 4.8, rz: 3.6, figure8: true, count: 3 },
+    { cx: -482, cz: -14, rx: 5.0, rz: 3.4, figure8: false, count: 3 },
+    { cx: -492, cz: 14, rx: 4.4, rz: 3.2, figure8: true, count: 3 }
+  ]
+  for (let li = 0; li < kidLoops.length; li++) {
+    const kl = kidLoops[li]
+    // Verify loop clearing stays strictly off drivable roads, fountains & BQ
+    let clear = true
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2
+      const tx = kl.cx + Math.cos(a) * kl.rx
+      const tz = kl.cz + Math.sin(a) * kl.rz
+      if (isInBQExclusion(tx, tz) || !checker.clearOfRoads(tx, tz, 1.8, true) || !checker.clearOfBuildings(tx, tz, 1.2) || !checker.clearOfFountains(tx, tz)) {
+        clear = false
+        break
+      }
+    }
+    if (!clear) continue
+    for (let k = 0; k < kl.count; k++) {
+      peds.push({
+        kind: 'kid',
+        x0: kl.cx,
+        z0: kl.cz,
+        dx: 0,
+        dz: 0,
+        len: 1,
+        dist: 0,
+        dir: k % 2 === 0 ? 1 : -1,
+        speed: 0.62 + k * 0.08,
+        phase: li * 2.1 + k * 2.05,
+        baseY: 0.08,
+        scale: 0.66,
+        loopRx: kl.rx,
+        loopRz: kl.rz,
+        figure8: kl.figure8
       })
     }
   }
@@ -1464,10 +1695,14 @@ function buildInstancedPedestrians(
   const torsoGeo = new THREE.BoxGeometry(0.32, 0.48, 0.2)
   const headGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24)
   const hairGeo = new THREE.BoxGeometry(0.26, 0.1, 0.26)
+  const apronGeo = new THREE.BoxGeometry(0.30, 0.56, 0.05)
   const legGeo = new THREE.BoxGeometry(0.12, 0.62, 0.13)
   legGeo.translate(0, -0.31, 0)
   const armGeo = new THREE.BoxGeometry(0.09, 0.42, 0.1)
   armGeo.translate(0, -0.21, 0)
+
+  const vendorCount = peds.filter((p) => p.kind === 'vendor').length
+  const apronMat = new THREE.MeshStandardMaterial({ color: 0xf4eee4, roughness: 0.92 })
 
   const torsoInst = new THREE.InstancedMesh(torsoGeo, clothMat, count)
   const headInst = new THREE.InstancedMesh(headGeo, skinMat, count)
@@ -1476,14 +1711,17 @@ function buildInstancedPedestrians(
   const rightLegInst = new THREE.InstancedMesh(legGeo, clothMat, count)
   const leftArmInst = new THREE.InstancedMesh(armGeo, clothMat, count)
   const rightArmInst = new THREE.InstancedMesh(armGeo, clothMat, count)
+  const apronInst = vendorCount > 0 ? new THREE.InstancedMesh(apronGeo, apronMat, vendorCount) : null
 
   const shirtPalette = [0xd64e3e, 0x2a66a8, 0xeee9df, 0x3b8456, 0xe8ad2c, 0x7b47b8, 0x363b42, 0xd87b94]
+  const kidPalette = [0xff5c5c, 0x24b6d4, 0xffd233, 0x52c44d, 0xf24da6, 0x4580ff]
   const pantsPalette = [0x243248, 0x2d2d30, 0x5c4a3c, 0x3e4c5e]
   const skinPalette = [0xd49c74, 0xc2865e, 0xdfb08c, 0xa86f4c]
   const tmpCol = new THREE.Color()
 
   for (let i = 0; i < count; i++) {
-    tmpCol.setHex(shirtPalette[i % shirtPalette.length])
+    const pal = peds[i].kind === 'kid' ? kidPalette : shirtPalette
+    tmpCol.setHex(pal[i % pal.length])
     torsoInst.setColorAt(i, tmpCol)
     leftArmInst.setColorAt(i, tmpCol)
     rightArmInst.setColorAt(i, tmpCol)
@@ -1500,66 +1738,128 @@ function buildInstancedPedestrians(
   }
 
   group.add(torsoInst, headInst, hairInst, leftLegInst, rightLegInst, leftArmInst, rightArmInst)
+  if (apronInst) group.add(apronInst)
 
   // Reusable math temporaries to avoid per-frame allocations
   const mat = new THREE.Matrix4()
   const pos = new THREE.Vector3()
   const quat = new THREE.Quaternion()
+  const headQuat = new THREE.Quaternion()
   const partQuat = new THREE.Quaternion()
   const scale = new THREE.Vector3(1, 1, 1)
   const yAxis = new THREE.Vector3(0, 1, 0)
   const xAxis = new THREE.Vector3(1, 0, 0)
 
   const writeInstances = (dt: number, timeSec: number) => {
+    let apronIdx = 0
     for (let i = 0; i < count; i++) {
       const p = peds[i]
-      p.dist += p.dir * p.speed * dt
-      if (p.dist > p.len) { p.dist = p.len; p.dir = -1 }
-      else if (p.dist < 0) { p.dist = 0; p.dir = 1 }
+      const s = p.scale
+      scale.set(s, s, s)
 
-      const px = p.x0 + p.dx * p.dist
-      const pz = p.z0 + p.dz * p.dist
-      const yaw = Math.atan2(p.dx * p.dir, p.dz * p.dir)
+      let px = p.x0
+      let pz = p.z0
+      let yaw = p.fixedYaw ?? 0
+      let bob = 0
+      let legSwing = 0
+      let armSwing = 0
+      let headYaw = 0
+      let seatedDrop = 0
+
+      if (p.kind === 'walker') {
+        p.dist += p.dir * p.speed * dt
+        if (p.dist > p.len) { p.dist = p.len; p.dir = -1 }
+        else if (p.dist < 0) { p.dist = 0; p.dir = 1 }
+        px = p.x0 + p.dx * p.dist
+        pz = p.z0 + p.dz * p.dist
+        yaw = Math.atan2(p.dx * p.dir, p.dz * p.dir)
+        bob = Math.abs(Math.sin(timeSec * 6.2 + p.phase)) * 0.03 * s
+        legSwing = Math.sin(timeSec * 6.2 + p.phase) * 0.42
+        armSwing = -legSwing * 0.65
+      } else if (p.kind === 'kid') {
+        const rx = p.loopRx ?? 4.5
+        const rz = p.loopRz ?? 3.5
+        const ang = (timeSec * p.speed * p.dir) + p.phase
+        if (p.figure8) {
+          px = p.x0 + Math.sin(ang) * rx
+          pz = p.z0 + Math.sin(ang * 2) * (rz * 0.58)
+          const vx = Math.cos(ang) * rx * p.dir
+          const vz = Math.cos(ang * 2) * 2 * (rz * 0.58) * p.dir
+          yaw = Math.atan2(vx, vz)
+        } else {
+          px = p.x0 + Math.cos(ang) * rx
+          pz = p.z0 + Math.sin(ang) * rz
+          const vx = -Math.sin(ang) * rx * p.dir
+          const vz = Math.cos(ang) * rz * p.dir
+          yaw = Math.atan2(vx, vz)
+        }
+        bob = Math.abs(Math.sin(timeSec * 12.2 + p.phase)) * 0.08 * s
+        legSwing = Math.sin(timeSec * 12.2 + p.phase) * 0.85
+        armSwing = -legSwing * 0.9
+      } else if (p.kind === 'vendor') {
+        bob = Math.sin(timeSec * 1.8 + p.phase) * 0.015
+        yaw = (p.fixedYaw ?? 0) + Math.sin(timeSec * 0.85 + p.phase) * 0.14
+        headYaw = Math.sin(timeSec * 1.2 + p.phase) * 0.24
+        armSwing = Math.sin(timeSec * 2.1 + p.phase) * 0.18
+      } else {
+        // Seated resting posture on colonial bench
+        seatedDrop = -0.34
+        bob = Math.sin(timeSec * 1.4 + p.phase) * 0.01
+        headYaw = Math.sin(timeSec * 0.65 + p.phase) * 0.22
+        legSwing = -1.12
+        armSwing = -0.32
+      }
+
       const cosY = Math.cos(yaw)
       const sinY = Math.sin(yaw)
-      const bob = Math.abs(Math.sin(timeSec * 6.2 + p.phase)) * 0.03
-      const swing = Math.sin(timeSec * 6.2 + p.phase) * 0.42
-      const baseY = p.baseY + sampleY(px, pz) + bob
+      const baseY = p.baseY + sampleY(px, pz) + bob + seatedDrop
 
       quat.setFromAxisAngle(yAxis, yaw)
+      headQuat.setFromAxisAngle(yAxis, yaw + headYaw)
 
       // Torso
-      pos.set(px, baseY + 1.06, pz)
+      pos.set(px, baseY + 1.06 * s, pz)
       mat.compose(pos, quat, scale)
       torsoInst.setMatrixAt(i, mat)
 
       // Head & hair
-      pos.set(px, baseY + 1.46, pz)
-      mat.compose(pos, quat, scale)
+      pos.set(px, baseY + 1.46 * s, pz)
+      mat.compose(pos, headQuat, scale)
       headInst.setMatrixAt(i, mat)
-      pos.set(px, baseY + 1.56, pz)
-      mat.compose(pos, quat, scale)
+      pos.set(px, baseY + 1.56 * s, pz)
+      mat.compose(pos, headQuat, scale)
       hairInst.setMatrixAt(i, mat)
 
+      // Vendor market apron right across torso front
+      if (p.kind === 'vendor' && apronInst) {
+        pos.set(px + 0.115 * sinY, baseY + 0.90 * s, pz + 0.115 * cosY)
+        mat.compose(pos, quat, scale)
+        apronInst.setMatrixAt(apronIdx++, mat)
+      }
+
       // Left / Right Legs
-      partQuat.setFromAxisAngle(xAxis, swing).premultiply(quat)
-      pos.set(px - 0.085 * cosY, baseY + 0.82, pz + 0.085 * sinY)
+      const leftLegAng = p.kind === 'seated' ? legSwing : legSwing
+      const rightLegAng = p.kind === 'seated' ? legSwing : -legSwing
+      partQuat.setFromAxisAngle(xAxis, leftLegAng).premultiply(quat)
+      pos.set(px - 0.085 * s * cosY, baseY + 0.82 * s, pz + 0.085 * s * sinY)
       mat.compose(pos, partQuat, scale)
       leftLegInst.setMatrixAt(i, mat)
 
-      partQuat.setFromAxisAngle(xAxis, -swing).premultiply(quat)
-      pos.set(px + 0.085 * cosY, baseY + 0.82, pz - 0.085 * sinY)
+      partQuat.setFromAxisAngle(xAxis, rightLegAng).premultiply(quat)
+      pos.set(px + 0.085 * s * cosY, baseY + 0.82 * s, pz - 0.085 * s * sinY)
       mat.compose(pos, partQuat, scale)
       rightLegInst.setMatrixAt(i, mat)
 
       // Left / Right Arms
-      partQuat.setFromAxisAngle(xAxis, -swing * 0.65).premultiply(quat)
-      pos.set(px - 0.21 * cosY, baseY + 1.24, pz + 0.21 * sinY)
+      const leftArmAng = p.kind === 'seated' ? armSwing : armSwing
+      const rightArmAng = p.kind === 'seated' ? armSwing : -armSwing
+      partQuat.setFromAxisAngle(xAxis, leftArmAng).premultiply(quat)
+      pos.set(px - 0.21 * s * cosY, baseY + 1.24 * s, pz + 0.21 * s * sinY)
       mat.compose(pos, partQuat, scale)
       leftArmInst.setMatrixAt(i, mat)
 
-      partQuat.setFromAxisAngle(xAxis, swing * 0.65).premultiply(quat)
-      pos.set(px + 0.21 * cosY, baseY + 1.24, pz - 0.21 * sinY)
+      partQuat.setFromAxisAngle(xAxis, rightArmAng).premultiply(quat)
+      pos.set(px + 0.21 * s * cosY, baseY + 1.24 * s, pz - 0.21 * s * sinY)
       mat.compose(pos, partQuat, scale)
       rightArmInst.setMatrixAt(i, mat)
     }
@@ -1571,6 +1871,7 @@ function buildInstancedPedestrians(
     rightLegInst.instanceMatrix.needsUpdate = true
     leftArmInst.instanceMatrix.needsUpdate = true
     rightArmInst.instanceMatrix.needsUpdate = true
+    if (apronInst) apronInst.instanceMatrix.needsUpdate = true
   }
 
   // Initial pose at t=0
@@ -1601,10 +1902,13 @@ export function buildStreetLife(
   const stalls = buildStreetStalls(data, checker, sampleY)
   group.add(stalls.group)
 
+  const benchSet = buildColonialBenches(data, checker, stalls.accepted, sampleY)
+  group.add(benchSet.group)
+
   const overhead = buildPapelPicadoAndFestoons(data, checker, sampleY)
   group.add(overhead.group)
 
-  const walkers = buildInstancedPedestrians(data, checker, sampleY)
+  const walkers = buildInstancedPedestrians(data, checker, stalls.accepted, benchSet.benches, sampleY)
   group.add(walkers.group)
 
   let lastMode: TimeOfDay | null = null

@@ -1,0 +1,80 @@
+# CONTEXTO_PROYECTO.md — Briefing de relevo para Querétaro en 3D
+
+> Documento compacto para retomar el proyecto sin perder contexto técnico, histórico ni artístico. Para la dirección visual permanente, lee también [`ESTETICA.md`](./ESTETICA.md).
+
+---
+
+## 1. Identidad y URLs
+
+- **Proyecto:** Querétaro en 3D · El Ánimo
+- **Demo en producción (Vercel):** `https://queretaro-en-3d.vercel.app/`
+- **Repositorio GitHub:** `https://github.com/isaaccapitanachi/queretaro-en-3d`
+- **Atlas comunitario:** PR abierto hacia `CoyStan/mexico-3d` usando [`queretaro-el-animo.city.json`](./queretaro-el-animo.city.json).
+- **Licencia:** MIT · **Cero datos de Google Maps / Places / Open Buildings**.
+
+---
+
+## 2. Arquitectura y archivos clave
+
+| Área | Archivos | Notas clave |
+| --- | --- | --- |
+| Core / Render PS1 | `src/main.ts`, `src/ps1Polish.ts`, `src/ps1Textures.ts`, `index.html`, `src/style.css` | Render interno `640×360` con `NearestFilter`, HUD nítido, toggle `PS1 / HD` (`P`), Bayer 4×4, `RGB555`, *vertex wobble* (`userData.noPs1Snap` para planos largos/cables). Cámaras: `chase`, **`front`**, `hood`, **`orbit` (vuelo libre desacoplado)**. |
+| Ciudad y terreno | `src/city.ts`, `src/terrain.ts` | `6,712` edificios, `74` arcos, `1,158` segmentos viales (`333` calles nombradas), `66` parques. Excluye las 4 cajas OSM duplicadas de Distrito Alameda (`b[92..95]`) preservando Hotel Mirabel (`b[47]`) y QroBus Alameda (`b[80]`). |
+| Paso deprimido BQ | `src/arcosCrossing.ts`, `src/arcosCrossingBuild.ts` | `BQ_O = (1316.2241, -406.7503)`, `BQ_ROT = 0.732241`, `BQ_FLOOR_Y = -3.95 m`. El terreno DEM tiene explanada plana exacta en `[-55..55 × -145..155]` y `groundSink = -0.22 m` fuera de la costura para evitar clipping de vialidades. |
+| Negocios reales | `src/denueStorefronts.ts` | `512` locales de `public/data/denue_queretaro.json` (INEGI DENUE Querétaro 22). |
+| Mundo vivo | `src/living.ts`, `src/streetLife.ts`, `src/glbLoader.ts` | Distrito Alameda con 3 `.glb` reales + anexo Río Arronte, tráfico IA, postes CFE/cables, *puestos* con comerciantes, *papel picado*, bancas con vecinos, niños corriendo y 9 grupos de materiales emisivos actualizados según `day` / `sunset` / `night`. |
+| Vehículos | `src/truck.ts`, `src/march.ts`, `src/qrobus.ts` | *El Ánimo* (procedural), *March '13* (`march_2013.glb`), *QroBus Navideño* (`qrobus_navideno.glb`). |
+| HUD / Audio | `src/minimap.ts`, `src/audio.ts`, `src/types.ts` | Minimapa 2D, Web Audio sintetizado, 10 locaciones de teletransporte. |
+
+---
+
+## 3. Datasets abiertos (`public/data/`) y scripts (`scripts/`)
+
+1. `public/data/queretaro.json` (`823 KB`) — OSM ODbL (`6,712` edificios, `1,158` segmentos viales, `66` parques, `74` arcos). Origen local `{ lat: 20.593, lon: -100.385 }`, `+X` este, `-Z` norte, `+Y` arriba.
+2. `public/data/denue_queretaro.json` (`43 KB`) — `scripts/build_denue.py` — `512` negocios reales INEGI DENUE (Querétaro 22).
+3. `public/data/queretaro_dem.json` (`8.4 KB`) — `scripts/build_heights_dem.py` — AWS Terrain Tiles (Terrarium z14) + Open-Meteo (Copernicus DEM), malla `45×29`, `X: -1600..1920`, `Z: -1000..1120`, `anchorM = 1831.96`, `minM = -19.79`, `maxM = 39.93`.
+4. `public/data/queretaro_heights.json` (`34 KB`) — `scripts/build_heights_dem.py` — `96` alturas exactas OSM + `6,616` DLR WSF3D V02 (`TanDEM-X`, `CC-BY-4.0`), `0` fallbacks (`2.5–23.0 m`, mediana `4.0 m`).
+5. **Capa aérea Esri World Imagery** — `scripts/build_satellite_aerial.py` (`queretaro_aerial.jpg`, `queretaro_roof_colors.json`, `queretaro_canopy_trees.json`) con atribución explícita a Esri.
+
+---
+
+## 4. Blender 4.5 LTS headless (`.glb` en `public/models/`)
+
+- **Binario local:** `/Applications/Blender.app/Contents/MacOS/Blender` (`4.5.18 LTS` en Intel Mac; Python interno incluye `numpy`, **no `PIL`** — todos los scripts dibujan texturas pixel-art puras con `numpy` + Bayer 2×2 dither y `interpolation = 'Closest'`, exportando `magFilter: 9728` en glTF).
+- **Convención de exportación:** `export_yup=True`, frente `-Z`, arriba `+Y`; vehículos con ruedas hijas `Wheel_FL/FR/RL/RR` centradas en su eje y `minY = 0.000`; edificios con faldón enterrado (`-0.8` a `-2.4 m`).
+- **8 `.glb` actuales (total ~`1.47 MB`):** `alameda_facade.glb` (`290.8 KB`), `estadio_olimpico.glb` (`255.2 KB`), `pendulo_dome.glb` (`189.4 KB`), `qrobus_navideno.glb` (`173.2 KB`), `gomez_morin.glb` (`171.9 KB`), `march_2013.glb` (`160.7 KB`), `qrotaxi_azul.glb` (`116.4 KB`), `taxi_amarillo.glb` (`115.6 KB`).
+- **Coordenadas exactas de Distrito Alameda** (marco `(-200, 750)`, `rotC = +0.362 rad`):
+  - `gomez_morin.glb`: `uv = (62, 28)` → `(-132.1, 754.2)`
+  - `pendulo_dome.glb`: `uv = (-8, 96)` → `(-173.5, 842.6)`
+  - `estadio_olimpico.glb`: `uv = (-110, 108)` → `(-264.6, 890.0)`
+  - Anexo Gonzalo Río Arronte: `uv = (72, 148)` → `(-80.3, 862.9)`
+- **Nota Blender MCP:** El addon `BlenderMCP` está registrado en Blender 4.5 local, pero los scripts de `scripts/blender/build_*.py` corren completamente headless (`--background --python ...`) sin requerir GUI ni MCP activo.
+
+---
+
+## 5. Hitos recientes (`git log`)
+
+- `e90183b` — Etapa 0: `ESTETICA.md`
+- `49ad8de` / `9d3e168` / `19208c7` — Etapa 1: Pipeline PS1 `NearestFilter` (`384×216` → `480×270` → `640×360`) + toggle `PS1/HD`
+- `5507e12` — Etapa 2: Atmósfera *Atardecer* / *Noche* estilo *Shenmue* con luna y vapor de sodio
+- `33b8c94` — Etapa 3: Texturas PS1 `64–128 px` con patina urbana
+- `9ee0492` — Etapa 4: `512` negocios reales INEGI DENUE
+- `8702db5` — Etapa 6: Dithering Bayer 4×4, cuantización `RGB555` y *vertex wobble* suave
+- `8b22a1e` — *Calles con vida* (`src/streetLife.ts`)
+- `80fbf19` — Etapa 5: Relieve DEM real + alturas OSM/DLR WSF3D
+- `63c076a` — Etapa 7: Primeros 6 modelos héroe Blender `.glb`
+- `daa2b74` — Etapa 7b: Refinamiento con referencias de dron (Alameda naranja/volutas, Estadio Olímpico)
+- `bd9d6b6` — Rebuild real de Distrito Alameda (Gómez Morín en dona, Péndulo independiente, Estadio envolvente) + cámaras `Frente` y `Aérea` libre
+- *(final v1)* — Cruce BQ despejado + mejoras de túnel subterráneo (`arcosCrossingBuild.ts`), ortofoto Esri World Imagery + colores reales de azoteas + `750` árboles de dosel (`build_satellite_aerial.py`), skyline 360° (`920` bloques + `21` torres), contención vial estricta (`k !== 'D'`), plazas con vendedores/bancas/niños (`streetLife.ts`), documentación de portafolio y fix de `skyDome` aéreo.
+
+---
+
+## 6. Notas conocidas y siguientes pasos sugeridos
+
+- **Notas:** Revisar/archivar archivos sueltos locales no versionados (p. ej. videos `.mp4` de prueba) antes de releases grandes; mantener todo `.glb < 300 KB`.
+- **Candidatos para siguientes sesiones (Etapa 8+):**
+  1. Modelo héroe en Blender para la camioneta amarilla de **El Ánimo** (reemplazando o enriqueciendo `src/truck.ts`).
+  2. **Esquina típica queretana** (tiendita de cantera/estuco, silla Coca-Cola, teléfono público, cortina metálica).
+  3. **Templo y Convento de la Cruz** + **Plaza Fundadores** en Blender.
+  4. **Fuente de Neptuno** y remates del **Mirador de los Arcos** (Loma de Sangremal).
+  5. Ajustes de ambiente nocturno / audio regional sutil opcional y optimización de *draw calls* si se añaden más props.

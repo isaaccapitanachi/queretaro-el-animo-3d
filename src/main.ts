@@ -4,7 +4,7 @@ import type { CameraMode, CityData, DenueData, PlayerVehicle, TeleportSpot, Time
 import { createAnimoTruck } from './truck'
 import { createNissanMarch } from './march'
 import { createPlayableQroBus } from './qrobus'
-import { buildCity } from './city'
+import { buildCity, type AerialCityOptions } from './city'
 import { createLivingWorld } from './living'
 import { buildDenueStorefronts, type DenueWorld } from './denueStorefronts'
 import { buildStreetLife } from './streetLife'
@@ -61,11 +61,14 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp, demResp, heightsResp] = await Promise.all([
+  const [resp, denueResp, demResp, heightsResp, roofsResp, canopyResp, groundTex] = await Promise.all([
     fetch('./data/queretaro.json'),
     fetch('./data/denue_queretaro.json').catch(() => null),
     fetch('./data/queretaro_dem.json').catch(() => null),
-    fetch('./data/queretaro_heights.json').catch(() => null)
+    fetch('./data/queretaro_heights.json').catch(() => null),
+    fetch('./data/queretaro_roof_colors.json').catch(() => null),
+    fetch('./data/queretaro_canopy_trees.json').catch(() => null),
+    new THREE.TextureLoader().loadAsync('./data/queretaro_aerial.jpg').catch(() => undefined)
   ])
   if (!resp.ok) {
     loaderStatus.textContent = 'Error cargando datos de Querétaro.'
@@ -75,6 +78,13 @@ async function init() {
   const denueData = denueResp && denueResp.ok ? ((await denueResp.json()) as DenueData) : null
   const demData = demResp && demResp.ok ? ((await demResp.json()) as DemData) : null
   const heightsData = heightsResp && heightsResp.ok ? ((await heightsResp.json()) as BuildingHeightsData) : null
+  const roofsData = roofsResp && roofsResp.ok ? ((await roofsResp.json()) as { colors?: string[] }) : null
+  const canopyData = canopyResp && canopyResp.ok ? ((await canopyResp.json()) as { trees?: [number, number][] }) : null
+  const aerialOpts: AerialCityOptions = {
+    groundTex,
+    roofColors: roofsData?.colors,
+    canopyTrees: canopyData?.trees
+  }
 
   const terrain = createTerrainSampler(demData)
   terrain.applyToCityData(cityData, heightsData)
@@ -152,7 +162,7 @@ async function init() {
   scene.background = new THREE.Color('#b6d6ec')
   scene.fog = new THREE.FogExp2('#d8d2c7', 0.00072)
 
-  const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.35, 3200)
+  const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.35, 5600)
 
   // Lighting rig
   const hemiLight = new THREE.HemisphereLight('#e8f2ff', '#9c7c63', 0.95)
@@ -286,7 +296,7 @@ async function init() {
   scene.add(skyDome)
 
   // Build Querétaro 3D City + Living Urban World (Traffic, Pedestrians, Birds, Calzada de los Arcos Identity)
-  const city = buildCity(cityData, terrain.sampleY)
+  const city = buildCity(cityData, terrain.sampleY, aerialOpts)
   scene.add(city.group)
 
   const living = createLivingWorld(cityData, terrain.sampleY)
@@ -1208,6 +1218,9 @@ async function init() {
       camera.position.set(debugFly.x, debugFly.y, debugFly.z)
       camera.lookAt(debugFly.tx, debugFly.ty, debugFly.tz)
     }
+
+    // Keep skyDome strictly centered on the active camera so distant horizon views never clip it
+    skyDome.position.copy(camera.position)
 
     // Update HUD readouts & live minimap
     const kmh = Math.round(Math.abs(vehicle.speed) * 3.6)

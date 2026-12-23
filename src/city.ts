@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { CityData, Vec2 } from './types'
 import {
+  bqLoc,
   createGroundGeometryWithBQHole,
   shouldSkipBuildingForBQ,
   shouldSkipParkForBQ,
@@ -38,6 +39,12 @@ export type ColliderShape =
       minZ: number
       maxZ: number
     }
+
+export interface AerialCityOptions {
+  groundTex?: THREE.Texture
+  roofColors?: string[]
+  canopyTrees?: Vec2[]
+}
 
 export interface CityWorld {
   group: THREE.Group
@@ -520,7 +527,8 @@ function buildBuildingsMeshes(
   data: CityData,
   colliders: ColliderShape[],
   facadeTex: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture },
-  sampleY: (x: number, z: number) => number
+  sampleY: (x: number, z: number) => number,
+  roofColors?: string[]
 ): {
   wallsMesh: THREE.Mesh
   roofsMesh: THREE.Mesh
@@ -541,6 +549,7 @@ function buildBuildingsMeshes(
   const cornCol: number[] = []
 
   const roofBase = new THREE.Color('#c2684b')
+  const tmpRoofCol = new THREE.Color()
   const corniceTone = new THREE.Color('#efe4d4')
   const tmpCol = new THREE.Color()
 
@@ -626,7 +635,8 @@ function buildBuildingsMeshes(
     return false
   }
 
-  for (const b of data.buildings) {
+  for (let bIdx = 0; bIdx < data.buildings.length; bIdx++) {
+    const b = data.buildings[bIdx]
     const pts = b.p
     if (pts.length < 3) continue
     const h = b.h
@@ -808,13 +818,15 @@ function buildBuildingsMeshes(
       }
     }
 
-    // Triangulate sunken terracotta azotea roof inside parapet
+    // Triangulate sunken azotea roof inside parapet using satellite Esri roof color when available
     const contour = pts.map(([x, z]) => new THREE.Vector2(x, -z))
     const tris = THREE.ShapeUtils.triangulateShape(contour, [])
-    const rShade = 0.88 + rnd * 0.22
-    const rr = Math.min(1, roofBase.r * rShade)
-    const rg = Math.min(1, roofBase.g * rShade)
-    const rb = Math.min(1, roofBase.b * rShade)
+    const satHex = roofColors && bIdx < roofColors.length ? roofColors[bIdx] : null
+    const roofColSrc = satHex ? tmpRoofCol.set(satHex) : roofBase
+    const rShade = satHex ? 0.85 + rnd * 0.25 : 0.88 + rnd * 0.22
+    const rr = Math.min(1, roofColSrc.r * rShade)
+    const rg = Math.min(1, roofColSrc.g * rShade)
+    const rb = Math.min(1, roofColSrc.b * rShade)
 
     const roofY = topRoofY + 0.1
     for (const [ia, ib, ic] of tris) {
@@ -2243,7 +2255,8 @@ function buildHistoricLandmarks(
 
 function buildTreesAndLamps(
   data: CityData,
-  sampleY: (x: number, z: number) => number
+  sampleY: (x: number, z: number) => number,
+  canopyTrees?: Vec2[]
 ): { group: THREE.Group; lampGlowMat: THREE.MeshStandardMaterial } {
   const group = new THREE.Group()
   const alamedaBaseY = sampleY(ALAMEDA_FRAME.cx, ALAMEDA_FRAME.cz)
@@ -2362,6 +2375,28 @@ function buildTreesAndLamps(
           jacaranda: hash2(d, side) < 0.14
         })
       }
+    }
+  }
+
+  // Extra real green canopy trees detected from Esri World Imagery (strictly outside roads/BQ/Distrito Alameda hero boxes)
+  if (canopyTrees && canopyTrees.length > 0) {
+    const daCos = Math.cos(0.362)
+    const daSin = Math.sin(0.362)
+    for (let i = 0; i < canopyTrees.length; i++) {
+      const [cx, cz] = canopyTrees[i]
+      const [bp, bq] = bqLoc(cx, cz)
+      if (Math.abs(bp) < 38 && bq > -72 && bq < 82) continue
+      const daDx = cx + 200
+      const daDz = cz - 750
+      const daU = daDx * daCos - daDz * daSin
+      const daV = daDx * daSin + daDz * daCos
+      if (daU >= -172 && daU <= 125 && daV >= -25 && daV <= 198 && !(daU < -134 && daV < 34)) continue
+      treePoints.push({
+        x: cx,
+        z: cz,
+        scale: 0.92 + hash2(cx * 0.7, cz * 0.9) * 0.56,
+        jacaranda: hash2(cz * 1.1, cx * 0.8) > 0.84
+      })
     }
   }
 
@@ -2563,7 +2598,7 @@ function buildTreesAndLamps(
  * Placed strictly FAR outside the drivable city (>2,850 m away) so mountains NEVER intersect any street,
  * and ZERO floating cubes in the sky!
  */
-function buildDistantHorizon(): THREE.Group {
+function buildDistantHorizon(sampleY: (x: number, z: number) => number): THREE.Group {
   const group = new THREE.Group()
 
   const ridgeNearMat = new THREE.MeshStandardMaterial({ color: 0x8d9b84, roughness: 0.96, metalness: 0 })
@@ -2594,69 +2629,91 @@ function buildDistantHorizon(): THREE.Group {
     group.add(mesh)
   }
 
-  // Low-rise Querétaro horizon: hundreds of grounded 1-3 storey terracotta/cream blocks
-  // placed beyond the playable city (1,450–2,100 m out), so the skyline stays authentic
-  // (no generic skyscraper cubes floating on the horizon).
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe7d8c3, roughness: 0.92 })
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xb7684d, roughness: 0.9 })
+  // Dense 360° PS1 outer-horizon Querétaro urban skyline (multi-tier instanced city blocks
+  // wrapping outside the playable bounds so ZERO flat barren terrain shows from any angle!)
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 })
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.90 })
   const bodyGeo = new THREE.BoxGeometry(1, 1, 1)
   bodyGeo.translate(0, 0.5, 0)
   const roofGeo = new THREE.BoxGeometry(1, 1, 1)
   roofGeo.translate(0, 0.5, 0)
-  const COUNT = 440
-  const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, COUNT)
-  const roofInst = new THREE.InstancedMesh(roofGeo, roofMat, COUNT)
-  const dummy = new THREE.Object3D()
-  for (let i = 0; i < COUNT; i++) {
-    const r1 = hash2(i * 1.31, 17.7)
-    const r2 = hash2(i * 2.17 + 5, 3.3)
-    const r3 = hash2(i * 0.73 + 9, 41.2)
-    // Bias most growth toward the north/north-west (Juriquilla, Santa Fe, El Refugio)
-    // and around the valley floor; leave the southern hills more open.
-    let ang = r1 * Math.PI * 2
-    if (i % 5 < 3) ang = -Math.PI * 0.75 + (r1 - 0.5) * Math.PI * 1.05
-    const rad = 1550 + r2 * 520
+
+  const wallPalette = ['#e7d8c3', '#d8b498', '#c9a68b', '#dcd6cc', '#cfb8a0', '#b8b0a4', '#e0c7a8', '#c48f74']
+  const roofPalette = ['#b7684d', '#8e7e72', '#a89f94', '#9c5a44', '#7b7874', '#c2a78c', '#6e7278']
+  const blockPlacements: { x: number; z: number; y: number; w: number; d: number; h: number; yaw: number; wc: THREE.Color; rc: THREE.Color }[] = []
+
+  const TARGET_BLOCKS = 920
+  let seed = 0
+  while (blockPlacements.length < TARGET_BLOCKS && seed < 4000) {
+    const i = seed++
+    const r1 = hash2(i * 1.31 + 0.7, 17.7)
+    const r2 = hash2(i * 2.17 + 5.1, 3.3)
+    const r3 = hash2(i * 0.73 + 9.4, 41.2)
+    const r4 = hash2(i * 3.19 + 2.2, 63.7)
+    const ang = (i / TARGET_BLOCKS) * Math.PI * 2 + (r1 - 0.5) * 0.14
+    const rad = 1480 + Math.pow(r2, 0.85) * 1450
     const x = Math.cos(ang) * rad
     const z = Math.sin(ang) * rad
-    const w = 12 + r3 * 26
-    const d = 10 + hash2(i * 5.1, 7.9) * 22
-    const h = 5 + Math.floor(r2 * 3) * 3.1 + r3 * 4
-    dummy.position.set(x, -0.5, z)
-    dummy.rotation.set(0, r1 * Math.PI, 0)
-    dummy.scale.set(w, h, d)
+    // Stay strictly outside the playable built city box
+    if (x > -1420 && x < 1680 && z > -860 && z < 1020) continue
+    const w = 18 + r3 * 36
+    const d = 14 + r4 * 30
+    const tier = r2 < 0.72 ? 1 + Math.floor(r3 * 2) : 2 + Math.floor(r4 * 3)
+    const h = 4.5 + tier * 3.4 + (r1 > 0.94 ? 10 + r3 * 12 : 0)
+    const wc = new THREE.Color(wallPalette[i % wallPalette.length])
+    wc.offsetHSL(0, (r4 - 0.5) * 0.04, (r3 - 0.5) * 0.08)
+    const rc = new THREE.Color(roofPalette[(i * 3) % roofPalette.length])
+    rc.offsetHSL(0, (r1 - 0.5) * 0.03, (r2 - 0.5) * 0.08)
+    blockPlacements.push({ x, z, y: sampleY(x, z) - 2.0, w, d, h, yaw: r1 * Math.PI, wc, rc })
+  }
+
+  const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, blockPlacements.length)
+  const roofInst = new THREE.InstancedMesh(roofGeo, roofMat, blockPlacements.length)
+  const dummy = new THREE.Object3D()
+  for (let i = 0; i < blockPlacements.length; i++) {
+    const bp = blockPlacements[i]
+    dummy.position.set(bp.x, bp.y, bp.z)
+    dummy.rotation.set(0, bp.yaw, 0)
+    dummy.scale.set(bp.w, bp.h, bp.d)
     dummy.updateMatrix()
     bodyInst.setMatrixAt(i, dummy.matrix)
-    dummy.position.y = h - 0.5
-    dummy.scale.set(w * 1.04, 1.1, d * 1.04)
+    bodyInst.setColorAt(i, bp.wc)
+
+    dummy.position.y = bp.y + bp.h
+    dummy.scale.set(bp.w * 1.04, 1.1, bp.d * 1.04)
     dummy.updateMatrix()
     roofInst.setMatrixAt(i, dummy.matrix)
+    roofInst.setColorAt(i, bp.rc)
   }
   bodyInst.instanceMatrix.needsUpdate = true
   roofInst.instanceMatrix.needsUpdate = true
+  if (bodyInst.instanceColor) bodyInst.instanceColor.needsUpdate = true
+  if (roofInst.instanceColor) roofInst.instanceColor.needsUpdate = true
   bodyInst.receiveShadow = false
   group.add(bodyInst, roofInst)
 
-  // Restrained, believable mid-rise clusters far away (hotels / residential towers of Juriquilla
-  // and Bernardo Quintana), kept low-contrast and well outside the playable bounds.
-  const towerWhiteMat = new THREE.MeshStandardMaterial({ color: 0xd9dfe5, roughness: 0.7, metalness: 0.08 })
-  const towerGlassMat = new THREE.MeshStandardMaterial({ color: 0x8199ad, roughness: 0.5, metalness: 0.2 })
+  // Subtle mid-rise skyline clusters around Juriquilla, Bernardo Quintana, Centro Sur & West corridor
+  const towerWhiteMat = new THREE.MeshStandardMaterial({ color: 0xd9dfe5, roughness: 0.72, metalness: 0.08 })
+  const towerGlassMat = new THREE.MeshStandardMaterial({ color: 0x7c93a6, roughness: 0.52, metalness: 0.22 })
+  const towerWarmMat = new THREE.MeshStandardMaterial({ color: 0xd2b89c, roughness: 0.8, metalness: 0.05 })
   const clusterDefs: [number, number, number, number][] = [
-    [-520, -2320, 5, -0.55],
-    [2140, -1260, 4, -0.35],
-    [1760, 1960, 3, 0.45]
+    [-520, -2280, 6, -0.55],
+    [2240, -1260, 5, -0.35],
+    [1860, 1960, 5, 0.45],
+    [-2180, 1280, 5, 0.25]
   ]
   for (const [cx, cz, count, baseYaw] of clusterDefs) {
     for (let k = 0; k < count; k++) {
       const h1 = hash2(cx + k * 11.3, cz)
       const h2 = hash2(cz - k * 7.1, cx)
-      const w = 14 + h1 * 6
-      const d = 12 + h2 * 6
-      const h = 34 + h1 * 28 + (k === 0 ? 14 : 0)
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, d),
-        k % 2 === 0 ? towerWhiteMat : towerGlassMat
-      )
-      m.position.set(cx + (k - count / 2) * 27 + (h2 - 0.5) * 12, h / 2 - 2, cz + (h1 - 0.5) * 22)
+      const w = 16 + h1 * 8
+      const d = 14 + h2 * 8
+      const h = 28 + h1 * 30 + (k === 0 ? 16 : 0)
+      const tx = cx + (k - count / 2) * 32 + (h2 - 0.5) * 14
+      const tz = cz + (h1 - 0.5) * 26
+      const mat = k % 3 === 0 ? towerWhiteMat : k % 3 === 1 ? towerGlassMat : towerWarmMat
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+      m.position.set(tx, sampleY(tx, tz) + h / 2 - 2.0, tz)
       m.rotation.y = baseYaw + h2 * 0.5
       group.add(m)
     }
@@ -2684,27 +2741,108 @@ function pointInPolygon(px: number, pz: number, pts: Vec2[]): boolean {
 
 export function buildCity(
   data: CityData,
-  sampleY: (x: number, z: number) => number = () => 0
+  sampleY: (x: number, z: number) => number = () => 0,
+  aerialOpts?: AerialCityOptions
 ): CityWorld {
   const group = new THREE.Group()
   const colliders: ColliderShape[] = []
 
-  // Base terrain mesh with the sunken BQ crossing corridor cut out & real DEM relief
-  const groundTex = createGroundTexture()
-  const ground = new THREE.Mesh(
-    createGroundGeometryWithBQHole(sampleY),
-    new THREE.MeshStandardMaterial({ map: groundTex, color: 0xebe0cf, roughness: 0.95, metalness: 0 })
-  )
-  ground.receiveShadow = true
-  ground.userData.noPs1Snap = true
-  group.add(ground)
+  // Base terrain mesh with the sunken BQ crossing corridor cut out & real DEM relief.
+  // When Esri World Imagery is provided, map exact world-space UVs onto the DEM interior
+  // (X: -1600..1920, Z: -1000..1120) and keep the outer skirt in matching warm earth tone.
+  const fullGroundGeo = createGroundGeometryWithBQHole(sampleY)
+  const fallbackGroundTex = createGroundTexture()
+  if (aerialOpts?.groundTex) {
+    const aerialTex = aerialOpts.groundTex
+    aerialTex.magFilter = THREE.NearestFilter
+    aerialTex.minFilter = THREE.NearestFilter
+    aerialTex.generateMipmaps = false
+    aerialTex.anisotropy = 1
+    aerialTex.flipY = true
+    aerialTex.colorSpace = THREE.SRGBColorSpace
+    aerialTex.wrapS = THREE.ClampToEdgeWrapping
+    aerialTex.wrapT = THREE.ClampToEdgeWrapping
+    aerialTex.needsUpdate = true
+
+    const posAttr = fullGroundGeo.getAttribute('position') as THREE.BufferAttribute
+    const uvAttr = fullGroundGeo.getAttribute('uv') as THREE.BufferAttribute
+    const inPos: number[] = []
+    const inUv: number[] = []
+    const outPos: number[] = []
+    const outUv: number[] = []
+    const xMin = -1600, xMax = 1920, zMin = -1000, zMax = 1120
+    const spanX = xMax - xMin, spanZ = zMax - zMin
+
+    for (let i = 0; i < posAttr.count; i += 3) {
+      const cx = (posAttr.getX(i) + posAttr.getX(i + 1) + posAttr.getX(i + 2)) / 3
+      const cz = (posAttr.getZ(i) + posAttr.getZ(i + 1) + posAttr.getZ(i + 2)) / 3
+      const inside = cx >= xMin - 1 && cx <= xMax + 1 && cz >= zMin - 1 && cz <= zMax + 1
+      if (inside) {
+        for (let k = 0; k < 3; k++) {
+          const x = posAttr.getX(i + k)
+          const y = posAttr.getY(i + k)
+          const z = posAttr.getZ(i + k)
+          inPos.push(x, y, z)
+          // flipY = true => v=1 is top/NORTH (z=-1000), v=0 is bottom/SOUTH (z=+1120)
+          inUv.push(
+            Math.max(0, Math.min(1, (x - xMin) / spanX)),
+            Math.max(0, Math.min(1, 1 - (z - zMin) / spanZ))
+          )
+        }
+      } else {
+        for (let k = 0; k < 3; k++) {
+          outPos.push(posAttr.getX(i + k), posAttr.getY(i + k), posAttr.getZ(i + k))
+          outUv.push(uvAttr.getX(i + k), uvAttr.getY(i + k))
+        }
+      }
+    }
+    fullGroundGeo.dispose()
+
+    const inGeo = new THREE.BufferGeometry()
+    inGeo.setAttribute('position', new THREE.Float32BufferAttribute(inPos, 3))
+    inGeo.setAttribute('uv', new THREE.Float32BufferAttribute(inUv, 2))
+    inGeo.computeVertexNormals()
+    const inMesh = new THREE.Mesh(
+      inGeo,
+      new THREE.MeshStandardMaterial({ map: aerialTex, color: 0xebe3d8, roughness: 0.96, metalness: 0 })
+    )
+    inMesh.receiveShadow = true
+    inMesh.userData.noPs1Snap = true
+    group.add(inMesh)
+
+    const outGeo = new THREE.BufferGeometry()
+    outGeo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3))
+    outGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2))
+    outGeo.computeVertexNormals()
+    const outMesh = new THREE.Mesh(
+      outGeo,
+      new THREE.MeshStandardMaterial({ map: fallbackGroundTex, color: 0xa29381, roughness: 0.97, metalness: 0 })
+    )
+    outMesh.receiveShadow = true
+    outMesh.userData.noPs1Snap = true
+    group.add(outMesh)
+  } else {
+    const ground = new THREE.Mesh(
+      fullGroundGeo,
+      new THREE.MeshStandardMaterial({ map: fallbackGroundTex, color: 0xebe0cf, roughness: 0.95, metalness: 0 })
+    )
+    ground.receiveShadow = true
+    ground.userData.noPs1Snap = true
+    group.add(ground)
+  }
 
   const facadeTex = createFacadeTextures()
   const canteraTex = createCanteraTexture()
   const rubbleTex = createRubbleMasonryTexture()
   const quoinTex = createArcosQuoinTexture()
 
-  const { wallsMesh, roofsMesh, corniceMesh, buildingMat } = buildBuildingsMeshes(data, colliders, facadeTex, sampleY)
+  const { wallsMesh, roofsMesh, corniceMesh, buildingMat } = buildBuildingsMeshes(
+    data,
+    colliders,
+    facadeTex,
+    sampleY,
+    aerialOpts?.roofColors
+  )
   group.add(wallsMesh, roofsMesh, corniceMesh)
 
   const parksGroup = buildParksMesh(data, sampleY)
@@ -2724,10 +2862,10 @@ export function buildCity(
 
   group.add(buildHistoricLandmarks(data, canteraTex, colliders, sampleY))
 
-  const foliage = buildTreesAndLamps(data, sampleY)
+  const foliage = buildTreesAndLamps(data, sampleY, aerialOpts?.canopyTrees)
   group.add(foliage.group)
   alameda.bindLampMat(foliage.lampGlowMat)
-  group.add(buildDistantHorizon())
+  group.add(buildDistantHorizon(sampleY))
 
   // Fast 2D spatial hash broadphase + exact polygon/circle narrowphase (eliminates ALL invisible walls!)
   const CELL = 40
@@ -2751,6 +2889,59 @@ export function buildCity(
   }
 
   const visited = new Set<ColliderShape>()
+
+  // Fast 2D spatial hash of drivable (non-pedestrian, k !== 'D') road segments for strict road containment
+  interface DrivableSeg {
+    x1: number
+    z1: number
+    x2: number
+    z2: number
+    hw: number
+  }
+  const DCELL = 36
+  const drivableGrid = new Map<string, DrivableSeg[]>()
+  for (const r of data.roads) {
+    if (r.k === 'D') continue
+    const hw = r.w * 0.44 + 1.2
+    for (let i = 0; i < r.p.length - 1; i++) {
+      const [x1, z1] = r.p[i]
+      const [x2, z2] = r.p[i + 1]
+      const seg: DrivableSeg = { x1, z1, x2, z2, hw }
+      const x0 = Math.floor((Math.min(x1, x2) - hw) / DCELL)
+      const x1c = Math.floor((Math.max(x1, x2) + hw) / DCELL)
+      const z0 = Math.floor((Math.min(z1, z2) - hw) / DCELL)
+      const z1c = Math.floor((Math.max(z1, z2) + hw) / DCELL)
+      for (let gx = x0; gx <= x1c; gx++) {
+        for (let gz = z0; gz <= z1c; gz++) {
+          const key = `${gx},${gz}`
+          let arr = drivableGrid.get(key)
+          if (!arr) {
+            arr = []
+            drivableGrid.set(key, arr)
+          }
+          arr.push(seg)
+        }
+      }
+    }
+  }
+  // Safe landmark/spawn aprons so all 10 teleport spots remain smoothly drivable onto nearby streets
+  const safeAprons: [number, number, number][] = [
+    [503.0, -5.0, 24],      // Mirador de los Arcos
+    [265.7, 183.1, 32],     // Glorieta de El Tanque
+    [92.1, 26.8, 36],       // Templo de la Cruz / Plaza Fundadores (connects to Calle Manuel Acuña)
+    [-61.1, -620.0, 18]     // Mercado de la Cruz (connects to Calle Garibaldi)
+  ]
+  const inSafeApron = (x: number, z: number): boolean => {
+    const [bp, bq] = bqLoc(x, z)
+    if (Math.abs(bp) <= 32 && bq >= -130 && bq <= 220) return true
+    for (let i = 0; i < safeAprons.length; i++) {
+      const [ax, az, ar] = safeAprons[i]
+      const dx = x - ax
+      const dz = z - az
+      if (dx * dx + dz * dz <= ar * ar) return true
+    }
+    return false
+  }
 
   const resolveCollision = (x: number, z: number, radius: number) => {
     let rx = x
@@ -2843,6 +3034,51 @@ export function buildCity(
             }
           }
         }
+      }
+    }
+
+    // Strict drivable-road containment: softly slide cars back onto nearest k !== 'D' road curb
+    if (!inSafeApron(rx, rz)) {
+      const dgX = Math.floor(rx / DCELL)
+      const dgZ = Math.floor(rz / DCELL)
+      let onRoad = false
+      let bestOvershoot = Infinity
+      let bestCx = rx
+      let bestCz = rz
+      let bestD = 0
+      let bestHW = 0
+      for (let ox = -1; ox <= 1 && !onRoad; ox++) {
+        for (let oz = -1; oz <= 1 && !onRoad; oz++) {
+          const list = drivableGrid.get(`${dgX + ox},${dgZ + oz}`)
+          if (!list) continue
+          for (let i = 0; i < list.length; i++) {
+            const s = list[i]
+            const ex = s.x2 - s.x1
+            const ez = s.z2 - s.z1
+            const l2 = ex * ex + ez * ez
+            const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((rx - s.x1) * ex + (rz - s.z1) * ez) / l2)) : 0
+            const cx = s.x1 + t * ex
+            const cz = s.z1 + t * ez
+            const d = Math.hypot(rx - cx, rz - cz)
+            if (d <= s.hw) {
+              onRoad = true
+              break
+            }
+            const over = d - s.hw
+            if (over < bestOvershoot) {
+              bestOvershoot = over
+              bestCx = cx
+              bestCz = cz
+              bestD = d
+              bestHW = s.hw
+            }
+          }
+        }
+      }
+      if (!onRoad && bestOvershoot < Infinity && bestD > 1e-5) {
+        rx = bestCx + ((rx - bestCx) / bestD) * bestHW
+        rz = bestCz + ((rz - bestCz) / bestD) * bestHW
+        hit = true
       }
     }
 
