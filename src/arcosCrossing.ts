@@ -348,15 +348,13 @@ export function createGroundGeometryWithBQHole(
   return geo
 }
 
-/** Main BQ carriageways are rebuilt with custom trench elevation in buildBQCrossing() */
+/** Main BQ carriageways are rebuilt with custom trench elevation in buildBQCrossing() (-118..+209) */
 export function shouldSkipRoadForBQ(road: CityRoad): boolean {
   if (road.k === 'T' && /Bernardo Quintana/i.test(road.n)) {
-    let near = false
-    for (const [x, z] of road.p) {
-      const [p, q] = bqLoc(x, z)
-      if (Math.abs(p) < 28 && q > -130 && q < 230) near = true
-    }
-    if (near) return true
+    const locs = road.p.map(([x, z]) => bqLoc(x, z))
+    // Skip ONLY segments fully covered by buildBQCrossing's laneQs (-118..209),
+    // so north (q < -118) and south (q > 209) highway continuations stay unbroken!
+    if (locs.every(([p, q]) => Math.abs(p) < 28 && q >= -125 && q <= 220)) return true
   }
   if (road.k === 'S' && road.w <= 5 && road.n.trim() === '') {
     const l = road.p.map(([x, z]) => bqLoc(x, z))

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { PlayerVehicle, VehicleUpdateOpts } from './types'
+import { loadPs1Glb } from './glbLoader'
 
 function makeTex(
   w: number,
@@ -149,6 +150,10 @@ export function createPlayableQroBus(): PlayerVehicle {
   const root = new THREE.Group()
   const bodyGroup = new THREE.Group()
   root.add(bodyGroup)
+  const proceduralBody = new THREE.Group()
+  bodyGroup.add(proceduralBody)
+  const proceduralWheelsGroup = new THREE.Group()
+  root.add(proceduralWheelsGroup)
 
   const skyBlue = new THREE.MeshPhysicalMaterial({
     color: 0x1494eb,
@@ -193,7 +198,7 @@ export function createPlayableQroBus(): PlayerVehicle {
   const shell = new THREE.Mesh(shellGeo, skyBlue)
   shell.castShadow = true
   shell.receiveShadow = true
-  bodyGroup.add(shell)
+  proceduralBody.add(shell)
 
   // Full authentic Qrobús livery panels on both sides + rear face
   const flankMat = new THREE.MeshStandardMaterial({ map: createQrobusFlankTex(), roughness: 0.3 })
@@ -201,7 +206,7 @@ export function createPlayableQroBus(): PlayerVehicle {
     const flank = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 2.52), flankMat)
     flank.position.set(sx, 1.78, 0.02)
     flank.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2
-    bodyGroup.add(flank)
+    proceduralBody.add(flank)
   }
 
   const rearFace = new THREE.Mesh(
@@ -209,19 +214,19 @@ export function createPlayableQroBus(): PlayerVehicle {
     new THREE.MeshStandardMaterial({ map: createQrobusRearTex(), roughness: 0.34 })
   )
   rearFace.position.set(0, 1.82, 4.74)
-  bodyGroup.add(rearFace)
+  proceduralBody.add(rearFace)
 
   // Curved panoramic black front windshield (-Z) + twin wipers + glowing amber LED destination sign!
   const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.85, 0.14), glassMat)
   frontGlass.position.set(0, 2.04, -4.64)
   frontGlass.rotation.x = 0.12
-  bodyGroup.add(frontGlass)
+  proceduralBody.add(frontGlass)
 
   for (const wx of [-0.45, 0.45]) {
     const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.92, 0.03), darkMetal)
     wiper.position.set(wx, 1.9, -4.74)
     wiper.rotation.z = wx < 0 ? -0.18 : 0.18
-    bodyGroup.add(wiper)
+    proceduralBody.add(wiper)
   }
 
   const ledMat = new THREE.MeshStandardMaterial({
@@ -233,33 +238,33 @@ export function createPlayableQroBus(): PlayerVehicle {
   const ledBoard = new THREE.Mesh(new THREE.PlaneGeometry(1.88, 0.24), ledMat)
   ledBoard.position.set(0, 2.98, -4.55)
   ledBoard.rotation.y = Math.PI
-  bodyGroup.add(ledBoard)
+  proceduralBody.add(ledBoard)
 
   // White smile trim & iconic black Yakima front bicycle rack (shot_07!)
   const frontSmile = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.4, 0.16), whiteTrim)
   frontSmile.position.set(0, 0.9, -4.73)
-  bodyGroup.add(frontSmile)
+  proceduralBody.add(frontSmile)
 
   const bikeRackBase = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.14, 0.56), darkMetal)
   bikeRackBase.position.set(0, 0.72, -5.04)
-  bodyGroup.add(bikeRackBase)
+  proceduralBody.add(bikeRackBase)
   const bikeRackFrame = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.68, 0.06), darkMetal)
   bikeRackFrame.position.set(0, 1.06, -5.2)
-  bodyGroup.add(bikeRackFrame)
+  proceduralBody.add(bikeRackFrame)
 
   // Roof A/C pod & tall side mirrors
   const acPod = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.28, 3.6), whiteTrim)
   acPod.position.set(0, 3.42, 0.35)
   acPod.castShadow = true
-  bodyGroup.add(acPod)
+  proceduralBody.add(acPod)
 
   for (const sx of [-1, 1]) {
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.06), darkMetal)
     arm.position.set(sx * 1.38, 2.42, -4.45)
-    bodyGroup.add(arm)
+    proceduralBody.add(arm)
     const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.16), darkMetal)
     mirror.position.set(sx * 1.54, 2.26, -4.45)
-    bodyGroup.add(mirror)
+    proceduralBody.add(mirror)
   }
 
   // Headlights & brake lights
@@ -272,12 +277,12 @@ export function createPlayableQroBus(): PlayerVehicle {
     const hl = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), hlMat.clone())
     hl.scale.set(1.3, 0.75, 0.8)
     hl.position.set(sx, 0.78, -4.78)
-    bodyGroup.add(hl)
+    proceduralBody.add(hl)
     headlightGlows.push(hl)
 
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.56, 0.08), tlMat.clone())
     tl.position.set(sx * 1.08, 1.08, 4.74)
-    bodyGroup.add(tl)
+    proceduralBody.add(tl)
     brakeLights.push(tl)
   }
 
@@ -286,23 +291,71 @@ export function createPlayableQroBus(): PlayerVehicle {
   frontLeftPivot.position.set(-1.14, 0.46, -2.75)
   const wFL = buildBusWheel()
   frontLeftPivot.add(wFL)
-  root.add(frontLeftPivot)
+  proceduralWheelsGroup.add(frontLeftPivot)
 
   const frontRightPivot = new THREE.Group()
   frontRightPivot.position.set(1.14, 0.46, -2.75)
   const wFR = buildBusWheel()
   frontRightPivot.add(wFR)
-  root.add(frontRightPivot)
+  proceduralWheelsGroup.add(frontRightPivot)
 
   const wRL = buildBusWheel()
   wRL.position.set(-1.14, 0.46, 2.55)
-  root.add(wRL)
+  proceduralWheelsGroup.add(wRL)
 
   const wRR = buildBusWheel()
   wRR.position.set(1.14, 0.46, 2.55)
-  root.add(wRR)
+  proceduralWheelsGroup.add(wRR)
 
   const wheels = [wFL, wFR, wRL, wRR]
+  const glbSteerPivots: THREE.Group[] = []
+  const glbWheels: THREE.Object3D[] = []
+  let glbHeadlightMats: THREE.MeshStandardMaterial[] = []
+  let glbTaillightMats: THREE.MeshStandardMaterial[] = []
+  let glbAmberMats: THREE.MeshStandardMaterial[] = []
+  let glbRouteSignMats: THREE.MeshStandardMaterial[] = []
+  let glbXmasMats: THREE.MeshStandardMaterial[] = []
+
+  // Swap in Blender-exported QroBus Navideño GLB cleanly once loaded (procedural stays as fallback)
+  loadPs1Glb('./models/qrobus_navideno.glb', { cloneMaterials: true })
+    .then((loaded) => {
+      loaded.scene.updateMatrixWorld(true)
+      const glbWheelsRoot = new THREE.Group()
+      root.add(glbWheelsRoot)
+
+      const reparentWheel = (w: THREE.Object3D, steerable: boolean) => {
+        const localPos = new THREE.Vector3()
+        w.getWorldPosition(localPos)
+        loaded.scene.worldToLocal(localPos)
+        if (steerable) {
+          const pivot = new THREE.Group()
+          pivot.position.copy(localPos)
+          w.position.set(0, 0, 0)
+          pivot.add(w)
+          glbWheelsRoot.add(pivot)
+          glbSteerPivots.push(pivot)
+        } else {
+          w.position.copy(localPos)
+          glbWheelsRoot.add(w)
+        }
+        glbWheels.push(w)
+      }
+      for (const fw of loaded.frontWheels) reparentWheel(fw, true)
+      for (const rw of loaded.rearWheels) reparentWheel(rw, false)
+
+      glbHeadlightMats = loaded.findMaterials((n) => n === 'Mat_Headlight')
+      glbTaillightMats = loaded.findMaterials((n) => n === 'Mat_Taillight')
+      glbAmberMats = loaded.findMaterials((n) => n === 'Mat_AmberLight')
+      glbRouteSignMats = loaded.findMaterials((n) => n === 'Mat_RouteSign')
+      glbXmasMats = loaded.findMaterials((n) => n.startsWith('Mat_XmasLights'))
+
+      bodyGroup.add(loaded.scene)
+      proceduralBody.visible = false
+      proceduralWheelsGroup.visible = false
+    })
+    .catch(() => {
+      // Keep procedural fallback silently if GLB fails to fetch
+    })
 
   // Dynamic headlight spotlights
   const makeSpot = (x: number) => {
@@ -321,8 +374,10 @@ export function createPlayableQroBus(): PlayerVehicle {
   const update = ({ dt, speed, steer, braking, honkTimer, isNight, isSunset, time }: VehicleUpdateOpts) => {
     frontLeftPivot.rotation.y = steer * 0.48
     frontRightPivot.rotation.y = steer * 0.48
+    for (const p of glbSteerPivots) p.rotation.y = steer * 0.48
     const spin = -(speed * dt) / 0.46
     for (const w of wheels) w.rotation.x += spin
+    for (const w of glbWheels) w.rotation.x += spin
 
     const idleVib = Math.sin(time * 26) * 0.003
     const honkHop = honkTimer > 0 ? Math.abs(Math.sin(honkTimer * 12)) * 0.035 : 0
@@ -340,9 +395,25 @@ export function createPlayableQroBus(): PlayerVehicle {
     for (const m of headlightGlows) {
       ;(m.material as THREE.MeshStandardMaterial).emissiveIntensity = gVal
     }
+    for (const m of glbHeadlightMats) m.emissiveIntensity = gVal
+
     const bVal = braking ? 3.0 : isNight ? 1.2 : 0.42
     for (const m of brakeLights) {
       ;(m.material as THREE.MeshStandardMaterial).emissiveIntensity = bVal
+    }
+    for (const m of glbTaillightMats) m.emissiveIntensity = bVal
+
+    const amberVal = isNight ? 1.8 : isSunset ? 1.1 : 0.4
+    for (const m of glbAmberMats) m.emissiveIntensity = amberVal
+    const signVal = isNight ? 2.0 : isSunset ? 1.4 : 0.85
+    for (const m of glbRouteSignMats) m.emissiveIntensity = signVal
+
+    // Warm nostalgic twinkle on Christmas light strands!
+    const xmasBase = isNight ? 2.4 : isSunset ? 1.8 : 0.45
+    const xmasAmp = isNight ? 0.95 : isSunset ? 0.65 : 0.15
+    for (let i = 0; i < glbXmasMats.length; i++) {
+      const twinkle = 0.5 + 0.5 * Math.sin(time * 3.8 + i * 1.7)
+      glbXmasMats[i].emissiveIntensity = xmasBase + xmasAmp * twinkle
     }
   }
 

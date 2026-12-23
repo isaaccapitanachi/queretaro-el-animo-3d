@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { PlayerVehicle, VehicleUpdateOpts } from './types'
+import { loadPs1Glb } from './glbLoader'
 
 function makeCanvasTex(
   w: number,
@@ -236,6 +237,10 @@ export function createNissanMarch(): PlayerVehicle {
   const root = new THREE.Group()
   const bodyGroup = new THREE.Group()
   root.add(bodyGroup)
+  const proceduralBody = new THREE.Group()
+  bodyGroup.add(proceduralBody)
+  const proceduralWheelsGroup = new THREE.Group()
+  root.add(proceduralWheelsGroup)
 
   const silverPaint = new THREE.MeshPhysicalMaterial({
     color: 0xd6dce2,
@@ -263,7 +268,7 @@ export function createNissanMarch(): PlayerVehicle {
   const mainBody = new THREE.Mesh(buildLoftedMarchBody(), silverPaint)
   mainBody.castShadow = true
   mainBody.receiveShadow = true
-  bodyGroup.add(mainBody)
+  proceduralBody.add(mainBody)
 
   // --- 2. DARK WHEEL ARCH WELLS & SUBTLE ROUNDED FENDER LIPS ---
   const wellGeo = new THREE.CylinderGeometry(0.355, 0.355, 0.26, 22, 1, false, 0, Math.PI)
@@ -273,12 +278,12 @@ export function createNissanMarch(): PlayerVehicle {
     for (const wz of [-1.22, 1.1]) {
       const well = new THREE.Mesh(wellGeo, darkTrim)
       well.position.set(sx, 0.31, wz)
-      bodyGroup.add(well)
+      proceduralBody.add(well)
 
       const lip = new THREE.Mesh(new THREE.TorusGeometry(0.365, 0.042, 8, 18, Math.PI), silverPaint)
       lip.rotation.y = Math.PI / 2
       lip.position.set(sx * 1.13, 0.31, wz)
-      bodyGroup.add(lip)
+      proceduralBody.add(lip)
     }
   }
 
@@ -300,7 +305,7 @@ export function createNissanMarch(): PlayerVehicle {
     return new THREE.Mesh(g, glassMat)
   }
   const frontGlass = makeQuadGlass(wsPts)
-  bodyGroup.add(frontGlass)
+  proceduralBody.add(frontGlass)
 
   // Curved rear hatch window cleanly proud of the domed silver loft surface (zero z-clipping!)
   const rwShape = new THREE.Shape()
@@ -314,7 +319,7 @@ export function createNissanMarch(): PlayerVehicle {
   const rearGlass = new THREE.Mesh(rwGeo, glassMat)
   rearGlass.position.set(0, 1.0, 1.63)
   rearGlass.rotation.x = -0.72
-  bodyGroup.add(rearGlass)
+  proceduralBody.add(rearGlass)
 
   // Left & Right tapered greenhouse side windows + black B-pillar
   for (const sx of [-1, 1]) {
@@ -325,26 +330,26 @@ export function createNissanMarch(): PlayerVehicle {
       [sx * 0.59, 1.42, -0.24]
     ]
     const quad = sx > 0 ? [sw[0], sw[1], sw[2], sw[3]] : [sw[1], sw[0], sw[3], sw[2]]
-    bodyGroup.add(makeQuadGlass(quad))
+    proceduralBody.add(makeQuadGlass(quad))
 
     // Slanted black B-pillar separating front & rear side doors
     const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.48, 0.11), darkTrim)
     bPillar.position.set(sx * 0.69, 1.18, 0.16)
     bPillar.rotation.z = sx * 0.34
-    bodyGroup.add(bPillar)
+    proceduralBody.add(bPillar)
 
     // Rounded aerodynamic body-colored side mirrors
     const mir = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), silverPaint)
     mir.scale.set(1.3, 0.78, 0.85)
     mir.position.set(sx * 0.9, 0.97, -0.62)
-    bodyGroup.add(mir)
+    proceduralBody.add(mir)
 
     // 4-door handles
     for (const hz of [-0.04, 0.66]) {
       const h = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.1, 4, 8), silverPaint)
       h.rotation.x = Math.PI / 2
       h.position.set(sx * 0.86, 0.84, hz)
-      bodyGroup.add(h)
+      proceduralBody.add(h)
     }
   }
 
@@ -352,13 +357,13 @@ export function createNissanMarch(): PlayerVehicle {
   const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.025, 0.025), darkTrim)
   wiper.position.set(-0.08, 1.06, 1.56)
   wiper.rotation.z = 0.08
-  bodyGroup.add(wiper)
+  proceduralBody.add(wiper)
 
   // Signature short angled black roof antenna
   const antRod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.28, 6), darkTrim)
   antRod.position.set(0, 1.66, -0.18)
   antRod.rotation.x = 0.5
-  bodyGroup.add(antRod)
+  proceduralBody.add(antRod)
 
   // --- 4. AUTHENTIC 2013 K13 MARCH FRONT FACE & REAR HATCH DETAILS ---
   // Smiling rounded black lower bumper grille
@@ -366,44 +371,44 @@ export function createNissanMarch(): PlayerVehicle {
   smileGrille.rotation.z = Math.PI / 2
   smileGrille.scale.set(1, 1, 0.5)
   smileGrille.position.set(0, 0.42, -1.94)
-  bodyGroup.add(smileGrille)
+  proceduralBody.add(smileGrille)
 
   // Upper slim rounded grille + V-chrome accent + Nissan badge
   const upperGrille = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.56, 6, 10), darkTrim)
   upperGrille.rotation.z = Math.PI / 2
   upperGrille.position.set(0, 0.67, -1.87)
-  bodyGroup.add(upperGrille)
+  proceduralBody.add(upperGrille)
   const chromeBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.62, 4, 8), chromeMat)
   chromeBar.rotation.z = Math.PI / 2
   chromeBar.position.set(0, 0.7, -1.89)
-  bodyGroup.add(chromeBar)
+  proceduralBody.add(chromeBar)
 
   const frontBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14), badgeMat)
   frontBadge.position.set(0, 0.68, -1.93)
   frontBadge.rotation.y = Math.PI
-  bodyGroup.add(frontBadge)
+  proceduralBody.add(frontBadge)
 
   // Rear Nissan circular badge + "MARCH / ADVANCE" lettering + sculpted rear bumper lip + plate UMF-412-C
   const rearBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14), badgeMat)
   rearBadge.position.set(0, 0.87, 1.77)
-  bodyGroup.add(rearBadge)
+  proceduralBody.add(rearBadge)
 
   const rearDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.22), decalMat)
   rearDecal.position.set(0, 0.77, 1.8)
-  bodyGroup.add(rearDecal)
+  proceduralBody.add(rearDecal)
 
   const rearBumperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 1.12, 4, 8), darkTrim)
   rearBumperLip.rotation.z = Math.PI / 2
   rearBumperLip.position.set(0, 0.34, 1.86)
-  bodyGroup.add(rearBumperLip)
+  proceduralBody.add(rearBumperLip)
 
   const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.15, 0.025), plateMat)
   frontPlate.position.set(0, 0.4, -1.99)
-  bodyGroup.add(frontPlate)
+  proceduralBody.add(frontPlate)
 
   const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.025), plateMat)
   rearPlate.position.set(0, 0.52, 1.88)
-  bodyGroup.add(rearPlate)
+  proceduralBody.add(rearPlate)
 
   // --- 5. ICONIC BULGING TEARDROP HEADLAMPS & CURVED BOOMERANG TAILLIGHTS ---
   const headlightGlows: THREE.Mesh[] = []
@@ -418,7 +423,7 @@ export function createNissanMarch(): PlayerVehicle {
     hl.position.set(sx * 0.58, 0.8, -1.58)
     hl.rotation.y = sx * -0.32
     hl.rotation.x = 0.24
-    bodyGroup.add(hl)
+    proceduralBody.add(hl)
     headlightGlows.push(hl)
 
     // Iconic vertical curved boomerang taillight hugging the tapered C-pillar!
@@ -427,7 +432,7 @@ export function createNissanMarch(): PlayerVehicle {
     tl.position.set(sx * 0.67, 0.96, 1.56)
     tl.rotation.z = sx * 0.22
     tl.rotation.x = -0.38
-    bodyGroup.add(tl)
+    proceduralBody.add(tl)
     brakeLights.push(tl)
   }
 
@@ -435,7 +440,7 @@ export function createNissanMarch(): PlayerVehicle {
   const chmsl = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.28, 4, 8), tailMat.clone())
   chmsl.rotation.z = Math.PI / 2
   chmsl.position.set(0, 1.42, 1.24)
-  bodyGroup.add(chmsl)
+  proceduralBody.add(chmsl)
   brakeLights.push(chmsl)
 
   // --- 6. WHEELS ---
@@ -449,23 +454,67 @@ export function createNissanMarch(): PlayerVehicle {
   frontLeftPivot.position.set(-0.77, 0.305, -1.22)
   const wFL = buildMarchWheel(wheelMats)
   frontLeftPivot.add(wFL)
-  root.add(frontLeftPivot)
+  proceduralWheelsGroup.add(frontLeftPivot)
 
   const frontRightPivot = new THREE.Group()
   frontRightPivot.position.set(0.77, 0.305, -1.22)
   const wFR = buildMarchWheel(wheelMats)
   frontRightPivot.add(wFR)
-  root.add(frontRightPivot)
+  proceduralWheelsGroup.add(frontRightPivot)
 
   const wRL = buildMarchWheel(wheelMats)
   wRL.position.set(-0.77, 0.305, 1.1)
-  root.add(wRL)
+  proceduralWheelsGroup.add(wRL)
 
   const wRR = buildMarchWheel(wheelMats)
   wRR.position.set(0.77, 0.305, 1.1)
-  root.add(wRR)
+  proceduralWheelsGroup.add(wRR)
 
   const wheels = [wFL, wFR, wRL, wRR]
+  const glbSteerPivots: THREE.Group[] = []
+  const glbWheels: THREE.Object3D[] = []
+  let glbHeadlightMats: THREE.MeshStandardMaterial[] = []
+  let glbTaillightMats: THREE.MeshStandardMaterial[] = []
+  let glbBrakeLightMats: THREE.MeshStandardMaterial[] = []
+
+  // Swap in Blender-exported PS1 hero GLB cleanly once loaded (procedural stays visible as fallback)
+  loadPs1Glb('./models/march_2013.glb', { cloneMaterials: true })
+    .then((loaded) => {
+      loaded.scene.updateMatrixWorld(true)
+      const glbWheelsRoot = new THREE.Group()
+      root.add(glbWheelsRoot)
+
+      const reparentWheel = (w: THREE.Object3D, steerable: boolean) => {
+        const localPos = new THREE.Vector3()
+        w.getWorldPosition(localPos)
+        loaded.scene.worldToLocal(localPos)
+        if (steerable) {
+          const pivot = new THREE.Group()
+          pivot.position.copy(localPos)
+          w.position.set(0, 0, 0)
+          pivot.add(w)
+          glbWheelsRoot.add(pivot)
+          glbSteerPivots.push(pivot)
+        } else {
+          w.position.copy(localPos)
+          glbWheelsRoot.add(w)
+        }
+        glbWheels.push(w)
+      }
+      for (const fw of loaded.frontWheels) reparentWheel(fw, true)
+      for (const rw of loaded.rearWheels) reparentWheel(rw, false)
+
+      glbHeadlightMats = loaded.findMaterials((n) => n === 'Mat_Headlight')
+      glbTaillightMats = loaded.findMaterials((n) => n === 'Mat_Taillight')
+      glbBrakeLightMats = loaded.findMaterials((n) => n === 'Mat_BrakeLight')
+
+      bodyGroup.add(loaded.scene)
+      proceduralBody.visible = false
+      proceduralWheelsGroup.visible = false
+    })
+    .catch(() => {
+      // Keep procedural fallback silently if GLB fails to fetch
+    })
 
   // --- 7. DYNAMIC HEADLIGHT SPOTLIGHTS ---
   const makeHeadlight = (x: number) => {
@@ -484,9 +533,11 @@ export function createNissanMarch(): PlayerVehicle {
   const update = ({ dt, speed, steer, braking, honkTimer, isNight, isSunset, time }: VehicleUpdateOpts) => {
     frontLeftPivot.rotation.y = steer * 0.54
     frontRightPivot.rotation.y = steer * 0.54
+    for (const p of glbSteerPivots) p.rotation.y = steer * 0.54
 
     const spin = -(speed * dt) / 0.305
     for (const w of wheels) w.rotation.x += spin
+    for (const w of glbWheels) w.rotation.x += spin
 
     const idleVib = Math.sin(time * 42) * 0.0018
     const honkBounce = honkTimer > 0 ? Math.abs(Math.sin(honkTimer * 18)) * 0.04 : 0
@@ -504,10 +555,15 @@ export function createNissanMarch(): PlayerVehicle {
     for (const m of headlightGlows) {
       ;(m.material as THREE.MeshStandardMaterial).emissiveIntensity = glowVal
     }
-    const brakeVal = braking ? 2.8 : isNight ? 1.1 : 0.35
+    for (const m of glbHeadlightMats) m.emissiveIntensity = glowVal
+
+    const tailVal = braking ? 2.6 : isNight ? 1.2 : isSunset ? 0.65 : 0.28
+    const brakeVal = braking ? 3.0 : isNight ? 1.1 : 0.35
     for (const m of brakeLights) {
       ;(m.material as THREE.MeshStandardMaterial).emissiveIntensity = brakeVal
     }
+    for (const m of glbTaillightMats) m.emissiveIntensity = tailVal
+    for (const m of glbBrakeLightMats) m.emissiveIntensity = brakeVal
   }
 
   return {

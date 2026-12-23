@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { CityData, TimeOfDay } from './types'
 import { bqLaneCenter, bqLoc, bqTrafficElevation, bqUnloc } from './arcosCrossing'
 import { applyPs1Filter, getPs1RoofTexture, getPs1StuccoTexture } from './ps1Textures'
+import { loadPs1Glb, type LoadedGlb } from './glbLoader'
 
 export interface LivingWorld {
   group: THREE.Group
@@ -19,8 +20,12 @@ export interface LivingWorld {
   ) => { x: number; z: number; hit: boolean }
 }
 
+type TrafficKind = 'taxi_yellow' | 'qrotaxi' | 'qrobus' | 'car' | 'pickup'
+
 interface TrafficAgent {
+  kind: TrafficKind
   mesh: THREE.Group
+  fallback: THREE.Group
   p0x: number
   p0z: number
   dx: number
@@ -35,9 +40,27 @@ interface TrafficAgent {
   curX: number
   curZ: number
   wheels: THREE.Object3D[]
+  wheelRadius: number
   headlights: THREE.MeshStandardMaterial
   taillights: THREE.MeshStandardMaterial
   trench?: boolean
+  glbLoaded?: boolean
+}
+
+interface LiveryEmissivePool {
+  headlights: THREE.MeshStandardMaterial[]
+  taillights: THREE.MeshStandardMaterial[]
+  taxiSigns: THREE.MeshStandardMaterial[]
+  amberLights: THREE.MeshStandardMaterial[]
+  routeSigns: THREE.MeshStandardMaterial[]
+  xmasLights: THREE.MeshStandardMaterial[]
+}
+
+interface GomezMorinHandle {
+  group: THREE.Group
+  windowGlowMats: THREE.MeshStandardMaterial[]
+  signMats: THREE.MeshStandardMaterial[]
+  lampGlowMats: THREE.MeshStandardMaterial[]
 }
 
 interface PedestrianAgent {
@@ -262,17 +285,20 @@ function getRoundedBusGeo(): THREE.ExtrudeGeometry {
 }
 
 function buildTrafficVehicle(
-  kind: 'taxi_yellow' | 'qrotaxi' | 'qrobus' | 'car' | 'pickup',
+  kind: TrafficKind,
   bodyHex: number
 ): {
   group: THREE.Group
+  fallback: THREE.Group
   halfW: number
   halfL: number
   wheels: THREE.Object3D[]
   headlights: THREE.MeshStandardMaterial
   taillights: THREE.MeshStandardMaterial
 } {
+  const root = new THREE.Group()
   const group = new THREE.Group()
+  root.add(group)
   const wheels: THREE.Object3D[] = []
 
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.72 })
@@ -464,7 +490,7 @@ function buildTrafficVehicle(
     addWheel(0.82, 0.32, 1.24, 1.0)
   }
 
-  return { group, halfW, halfL, wheels, headlights: hlMat, taillights: tlMat }
+  return { group: root, fallback: group, halfW, halfL, wheels, headlights: hlMat, taillights: tlMat }
 }
 
 function buildPedestrian(shirtColor: number, pantsColor: number, skinColor: number) {
@@ -896,7 +922,7 @@ function buildArcosCorridorProps(
  */
 function buildAlamedaPerimeterAndGomezMorin(
   sampleY: (x: number, z: number) => number
-): THREE.Group {
+): { group: THREE.Group; gmHandle: GomezMorinHandle } {
   const group = new THREE.Group()
   const rotC = 0.362 // Exact Constituyentes / Zaragoza / Alameda tilt
   const cosC = Math.cos(rotC)
@@ -955,24 +981,27 @@ function buildAlamedaPerimeterAndGomezMorin(
   const gm = new THREE.Group()
   const gmY = sampleY(-252, 770)
   gm.position.set(-252, gmY, 770); gm.rotation.y = rotC
-  addSkirt(gm, 82, 24, 0, -18, 2.0, stoneMat)
-  addSkirt(gm, 62, 16, 0, 2, 2.0, darkSteel)
+
+  // Procedural fallback visible on frame 0 until ./models/gomez_morin.glb finishes loading
+  const gmFallback = new THREE.Group()
+  addSkirt(gmFallback, 82, 24, 0, -18, 2.0, stoneMat)
+  addSkirt(gmFallback, 62, 16, 0, 2, 2.0, darkSteel)
   const gmPlaza = new THREE.Mesh(new THREE.BoxGeometry(82, 0.22, 24), stoneMat)
-  gmPlaza.position.set(0, 0.11, -18); gmPlaza.receiveShadow = true; gm.add(gmPlaza)
+  gmPlaza.position.set(0, 0.11, -18); gmPlaza.receiveShadow = true; gmFallback.add(gmPlaza)
   for (let bx = -36; bx <= 36; bx += 4.5) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.85, 8), darkSteel); b.position.set(bx, 0.6, -29); gm.add(b)
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.85, 8), darkSteel); b.position.set(bx, 0.6, -29); gmFallback.add(b)
   }
   const gmGlass = new THREE.Mesh(new THREE.BoxGeometry(62, 11.0, 16), glassBlueMat)
-  gmGlass.position.set(0, 5.5, 2); gmGlass.castShadow = true; gm.add(gmGlass)
+  gmGlass.position.set(0, 5.5, 2); gmGlass.castShadow = true; gmFallback.add(gmGlass)
   for (let mx = -30; mx <= 30; mx += 7.5) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.45, 11.6, 16.5), darkSteel); m.position.set(mx, 5.8, 2); gm.add(m)
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.45, 11.6, 16.5), darkSteel); m.position.set(mx, 5.8, 2); gmFallback.add(m)
   }
   const gmHeaderTex = makeSignTex(512, 96, (ctx, w, h) => {
     ctx.fillStyle = '#21262c'; ctx.fillRect(0, 0, w, h)
     ctx.fillStyle = '#f4f6f8'; ctx.font = '800 26px "Plus Jakarta Sans", sans-serif'; ctx.textAlign = 'center'; ctx.fillText('CENTRO CULTURAL MANUEL GÓMEZ MORÍN', w / 2, 58)
   })
   const gmSign = new THREE.Mesh(new THREE.BoxGeometry(24, 1.9, 0.4), new THREE.MeshStandardMaterial({ map: gmHeaderTex }))
-  gmSign.position.set(0, 11.8, -6.2); gm.add(gmSign)
+  gmSign.position.set(0, 11.8, -6.2); gmFallback.add(gmSign)
 
   // Tall white column statue + angled bronze wedge monument on Gómez Morín corner plaza (sheet_01!)
   const wedgeShape = new THREE.Shape()
@@ -980,12 +1009,31 @@ function buildAlamedaPerimeterAndGomezMorin(
   const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, { depth: 1.8, bevelEnabled: true, bevelThickness: 0.15, bevelSize: 0.1 })
   wedgeGeo.translate(0, 0, -0.9)
   const wedge = new THREE.Mesh(wedgeGeo, cortenBronzeMat)
-  wedge.position.set(22, 0.22, -21); wedge.rotation.y = 0.25; wedge.castShadow = true; gm.add(wedge)
+  wedge.position.set(22, 0.22, -21); wedge.rotation.y = 0.25; wedge.castShadow = true; gmFallback.add(wedge)
 
   const colStat = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.0, 9.5, 10), stoneMat)
-  colStat.position.set(-22, 4.9, -20); colStat.castShadow = true; gm.add(colStat)
+  colStat.position.set(-22, 4.9, -20); colStat.castShadow = true; gmFallback.add(colStat)
   const colFig = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.2, 8), cortenBronzeMat)
-  colFig.position.set(-22, 10.6, -20); gm.add(colFig)
+  colFig.position.set(-22, 10.6, -20); gmFallback.add(colFig)
+  gm.add(gmFallback)
+
+  const gmHandle: GomezMorinHandle = {
+    group: gm,
+    windowGlowMats: [],
+    signMats: [],
+    lampGlowMats: []
+  }
+  loadPs1Glb('./models/gomez_morin.glb', { cloneMaterials: false })
+    .then((loaded) => {
+      gmFallback.visible = false
+      gm.add(loaded.scene)
+      gmHandle.windowGlowMats = loaded.findMaterials((n) => n.startsWith('Mat_GmWindowGlow'))
+      gmHandle.signMats = loaded.findMaterials((n) => n.startsWith('Mat_GmSign'))
+      gmHandle.lampGlowMats = loaded.findMaterials((n) => n.startsWith('Mat_GmLampGlow'))
+    })
+    .catch((err) => {
+      console.warn('[living] Failed to load ./models/gomez_morin.glb, keeping fallback:', err)
+    })
 
   // Estadio Olímpico tall stadium floodlight towers rising behind Gómez Morín (sheet_05!)
   for (const [fx, fz] of [[-52, 85], [32, 92], [-45, 145], [38, 150]]) {
@@ -1163,7 +1211,7 @@ function buildAlamedaPerimeterAndGomezMorin(
     group.add(t)
   }
 
-  return group
+  return { group, gmHandle }
 }
 
 export function createLivingWorld(
@@ -1187,7 +1235,9 @@ export function createLivingWorld(
   group.add(buildArcosCorridorProps(p1, ux, uz, nx, nz, rotAlong, sampleY))
 
   // 2. Complete Alameda Hidalgo Perimeter + Constituyentes + Gómez Morín + Hotels + Los Concheros!
-  group.add(buildAlamedaPerimeterAndGomezMorin(sampleY))
+  const alamedaBuilt = buildAlamedaPerimeterAndGomezMorin(sampleY)
+  const gmHandle = alamedaBuilt.gmHandle
+  group.add(alamedaBuilt.group)
 
   // 3. Live Querétaro Traffic with SOLID OBB COLLISIONS!
   const traffic: TrafficAgent[] = []
@@ -1221,7 +1271,9 @@ export function createLivingWorld(
 
       const baseSpeed = speedMin + ((i * 3.7) % (speedMax - speedMin))
       traffic.push({
+        kind,
         mesh: built.group,
+        fallback: built.fallback,
         p0x: x0, p0z: z0, dx: dirX, dz: dirZ, len,
         dist: startDist,
         baseSpeed: kind === 'qrobus' ? baseSpeed * 0.78 : baseSpeed,
@@ -1232,6 +1284,7 @@ export function createLivingWorld(
         curX: initX,
         curZ: initZ,
         wheels: built.wheels,
+        wheelRadius: 0.34,
         headlights: built.headlights,
         taillights: built.taillights,
         trench
@@ -1254,6 +1307,51 @@ export function createLivingWorld(
   // Av. Constituyentes right past Alameda Hidalgo & Gómez Morín (accurate OSM asphalt lane centerlines!)
   addTrafficLane(-385, 786, -108, 680, 8, 12, 17, 3)
   addTrafficLane(-148, 672, -396, 768, 7, 12, 17, 3)
+
+  // Preload shared Blender hero GLBs once per livery for AI traffic (shared materials, zero churn!)
+  const liveryPools: LiveryEmissivePool[] = []
+  const registerTrafficGlb = (kind: TrafficKind, url: string, wheelRadius: number) => {
+    const matching = traffic.filter((a) => a.kind === kind)
+    if (matching.length === 0) return
+    const pool: LiveryEmissivePool = {
+      headlights: [],
+      taillights: [],
+      taxiSigns: [],
+      amberLights: [],
+      routeSigns: [],
+      xmasLights: []
+    }
+    liveryPools.push(pool)
+    // Load once to fetch & cache, then clone scene tree per agent sharing materials
+    loadPs1Glb(url, { cloneMaterials: false })
+      .then((first: LoadedGlb) => {
+        pool.headlights = first.findMaterials((n) => n.startsWith('Mat_Headlight'))
+        pool.taillights = first.findMaterials((n) => n.startsWith('Mat_Taillight'))
+        pool.taxiSigns = first.findMaterials((n) => n.startsWith('Mat_TaxiSign'))
+        pool.amberLights = first.findMaterials((n) => n.startsWith('Mat_AmberLight'))
+        pool.routeSigns = first.findMaterials((n) => n.startsWith('Mat_RouteSign'))
+        pool.xmasLights = first.findMaterials((n) => n.startsWith('Mat_XmasLights'))
+
+        const attach = (agent: TrafficAgent, loaded: LoadedGlb) => {
+          agent.fallback.visible = false
+          agent.mesh.add(loaded.scene)
+          agent.wheels = loaded.wheels
+          agent.wheelRadius = wheelRadius
+          agent.glbLoaded = true
+        }
+        attach(matching[0], first)
+        for (let i = 1; i < matching.length; i++) {
+          const agent = matching[i]
+          void loadPs1Glb(url, { cloneMaterials: false }).then((inst) => attach(agent, inst))
+        }
+      })
+      .catch((err) => {
+        console.warn(`[living] Failed to load ${url}, keeping procedural traffic fallback:`, err)
+      })
+  }
+  registerTrafficGlb('qrobus', './models/qrobus_navideno.glb', 0.46)
+  registerTrafficGlb('taxi_yellow', './models/taxi_amarillo.glb', 0.315)
+  registerTrafficGlb('qrotaxi', './models/qrotaxi_azul.glb', 0.315)
 
   // 4. 100% VERIFIED SIDEWALK PEDESTRIANS (ZERO pedestrians walking in the middle of any road!)
   const pedestrians: PedestrianAgent[] = []
@@ -1329,6 +1427,33 @@ export function createLivingWorld(
     const isSunset = timeOfDay === 'sunset'
     const hlVal = isNight ? 2.6 : isSunset ? 1.2 : 0.2
     const tlVal = isNight ? 1.8 : isSunset ? 0.9 : 0.3
+    const taxiSignVal = isNight ? 1.8 : isSunset ? 1.15 : 0.35
+    const amberVal = isNight ? 1.6 : isSunset ? 1.0 : 0.35
+    const routeVal = isNight ? 1.8 : isSunset ? 1.25 : 0.6
+    const xmasBase = isNight ? 2.1 : isSunset ? 1.35 : 0.4
+
+    // Update Gómez Morín GLB emissive materials cleanly once per frame
+    const gmWinVal = isNight ? 1.45 : isSunset ? 0.85 : 0.12
+    const gmSignVal = isNight ? 1.6 : isSunset ? 0.95 : 0.25
+    const gmLampVal = isNight ? 2.2 : isSunset ? 1.2 : 0.15
+    for (const m of gmHandle.windowGlowMats) m.emissiveIntensity = gmWinVal
+    for (const m of gmHandle.signMats) m.emissiveIntensity = gmSignVal
+    for (const m of gmHandle.lampGlowMats) m.emissiveIntensity = gmLampVal
+
+    // Update shared GLB livery emissive pools once per frame (zero per-agent state churn)
+    for (const pool of liveryPools) {
+      for (const m of pool.headlights) m.emissiveIntensity = hlVal
+      for (const m of pool.taillights) m.emissiveIntensity = tlVal
+      for (const m of pool.taxiSigns) m.emissiveIntensity = taxiSignVal
+      for (const m of pool.amberLights) m.emissiveIntensity = amberVal
+      for (const m of pool.routeSigns) m.emissiveIntensity = routeVal
+      for (let xi = 0; xi < pool.xmasLights.length; xi++) {
+        const twinkle = isNight || isSunset
+          ? 0.78 + 0.34 * Math.sin(timeSec * 4.2 + xi * 1.65)
+          : 1.0
+        pool.xmasLights[xi].emissiveIntensity = xmasBase * twinkle
+      }
+    }
 
     for (let i = 0; i < traffic.length; i++) {
       const a = traffic[i]
@@ -1352,10 +1477,12 @@ export function createLivingWorld(
       const pitch = Math.atan2(yAhead - yBehind, 4.0)
       a.mesh.rotation.x = Math.abs(pitch) > 0.01 ? THREE.MathUtils.clamp(pitch, -0.28, 0.28) : 0
 
-      const spin = -(a.curSpeed * dt) / 0.34
+      const spin = -(a.curSpeed * dt) / a.wheelRadius
       for (const w of a.wheels) w.rotation.x += spin
-      a.headlights.emissiveIntensity = hlVal
-      a.taillights.emissiveIntensity = shouldYield ? 2.8 : tlVal
+      if (!a.glbLoaded) {
+        a.headlights.emissiveIntensity = hlVal
+        a.taillights.emissiveIntensity = shouldYield ? 2.8 : tlVal
+      }
     }
 
     for (let i = 0; i < pedestrians.length; i++) {

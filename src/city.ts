@@ -17,6 +17,7 @@ import {
   getPs1SidewalkTexture,
   getPs1StuccoTexture
 } from './ps1Textures'
+import { loadPs1Glb } from './glbLoader'
 
 export type ColliderShape =
   | {
@@ -1516,7 +1517,7 @@ function buildAlamedaHidalgo(
   canteraTex: THREE.CanvasTexture,
   colliders: ColliderShape[],
   sampleY: (x: number, z: number) => number
-): THREE.Group {
+): { group: THREE.Group; bindLampMat: (lampGlowMat: THREE.MeshStandardMaterial) => void } {
   const group = new THREE.Group()
   const baseGroundY = sampleY(ALAMEDA_FRAME.cx, ALAMEDA_FRAME.cz)
   group.position.set(ALAMEDA_FRAME.cx, baseGroundY, ALAMEDA_FRAME.cz)
@@ -1742,11 +1743,13 @@ function buildAlamedaHidalgo(
     }
   }
 
-  // North (Zaragoza) & South (Constituyentes) sides with centered portal openings
-  for (const sz of [-hd, hd]) {
-    addFenceRun(-hw, sz, -gateHalfGap, sz)
-    addFenceRun(gateHalfGap, sz, hw, sz)
-  }
+  // North (Zaragoza) & South (Constituyentes) sides with centered portal openings.
+  // South opening is widened to 13.05 m to fit the hero Blender alameda_facade.glb seamlessly (outer pilasters at ±13.05 m).
+  const southGateHalfGap = 13.05
+  addFenceRun(-hw, -hd, -gateHalfGap, -hd)
+  addFenceRun(gateHalfGap, -hd, hw, -hd)
+  addFenceRun(-hw, hd, -southGateHalfGap, hd)
+  addFenceRun(southGateHalfGap, hd, hw, hd)
   // West (Corregidora) & East (Pasteur) sides with centered portal openings
   for (const sx of [-hw, hw]) {
     addFenceRun(sx, -hd, sx, -gateHalfGap)
@@ -1778,10 +1781,10 @@ function buildAlamedaHidalgo(
       barCoords.push([x1 + (x2 - x1) * t, z1 + (z2 - z1) * t])
     }
   }
-  for (const sz of [-hd, hd]) {
-    sampleBars(-hw, sz, -gateHalfGap, sz)
-    sampleBars(gateHalfGap, sz, hw, sz)
-  }
+  sampleBars(-hw, -hd, -gateHalfGap, -hd)
+  sampleBars(gateHalfGap, -hd, hw, -hd)
+  sampleBars(-hw, hd, -southGateHalfGap, hd)
+  sampleBars(southGateHalfGap, hd, hw, hd)
   for (const sx of [-hw, hw]) {
     sampleBars(sx, -hd, sx, -gateHalfGap)
     sampleBars(sx, gateHalfGap, sx, hd)
@@ -1797,7 +1800,7 @@ function buildAlamedaHidalgo(
   group.add(barInst)
 
   // 6. Four Monumental Classical Cantera Entrance Portals (Portadas Históricas de la Alameda)
-  const addPortal = (lx: number, lz: number, rotY: number) => {
+  const addPortal = (lx: number, lz: number, rotY: number): THREE.Group => {
     const portal = new THREE.Group()
     portal.position.set(lx, 0, lz)
     portal.rotation.y = rotY
@@ -1852,6 +1855,7 @@ function buildAlamedaHidalgo(
     }
 
     group.add(portal)
+    return portal
   }
 
   // North Zaragoza Baroque Terracotta Portal with white volutes + pedestrian stone explanada + circular fountain (exact from sheet_10!)
@@ -1903,9 +1907,57 @@ function buildAlamedaHidalgo(
   zaragozaPortal.add(zCornice)
   group.add(zaragozaPortal)
 
-  addPortal(0, hd, Math.PI)       // South entrance (Av. Constituyentes)
+  const southFallbackPortal = addPortal(0, hd, Math.PI) // Fallback while alameda_facade.glb loads
   addPortal(-hw, 0, Math.PI / 2)  // West entrance (Av. Corregidora)
   addPortal(hw, 0, -Math.PI / 2)  // East entrance (Av. Luis Pasteur)
+
+  // Hero Blender 4.5 facade for the main Av. Constituyentes entrance (front = glTF -Z -> rotY = PI faces +Z toward avenue)
+  let sharedLampGlowMat: THREE.MeshStandardMaterial | null = null
+  const heroLampMats: THREE.MeshStandardMaterial[] = []
+  const bindLampMat = (lampGlowMat: THREE.MeshStandardMaterial) => {
+    sharedLampGlowMat = lampGlowMat
+    for (const m of heroLampMats) {
+      m.emissive.copy(lampGlowMat.emissive)
+      m.emissiveIntensity = lampGlowMat.emissiveIntensity
+    }
+  }
+
+  void loadPs1Glb('./models/alameda_facade.glb', { cloneMaterials: true })
+    .then((glb) => {
+      glb.scene.position.set(0, 0.0, hd)
+      glb.scene.rotation.y = Math.PI
+      const lampMats = glb.findMaterials((name) => name.includes('AlamedaLamp'))
+      heroLampMats.push(...lampMats)
+      // Sync glowing lantern globes automatically whenever main.ts updates city.lampGlowMat for day/sunset/night
+      if (lampMats.length > 0) {
+        if (sharedLampGlowMat) {
+          for (const m of lampMats) {
+            m.emissive.copy(sharedLampGlowMat.emissive)
+            m.emissiveIntensity = sharedLampGlowMat.emissiveIntensity
+          }
+        }
+        glb.scene.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+            if (mats.some((m) => lampMats.includes(m as THREE.MeshStandardMaterial))) {
+              mesh.onBeforeRender = () => {
+                if (!sharedLampGlowMat) return
+                for (const m of lampMats) {
+                  m.emissive.copy(sharedLampGlowMat.emissive)
+                  m.emissiveIntensity = sharedLampGlowMat.emissiveIntensity
+                }
+              }
+            }
+          }
+        })
+      }
+      southFallbackPortal.visible = false
+      group.add(glb.scene)
+    })
+    .catch(() => {
+      // Keep procedural fallback portal visible if model fetch fails
+    })
 
   // 7. Outdoor Photo Exhibition Banners mounted along the Alameda iron fence facing Av. Constituyentes (exact from Street View!)
   const exhibitColors = [0xd6c3a5, 0x3b6e8c, 0xa84638, 0x4b7f52, 0xc79238, 0x625478]
@@ -1919,7 +1971,7 @@ function buildAlamedaHidalgo(
     group.add(frame)
   }
 
-  return group
+  return { group, bindLampMat }
 }
 
 /**
@@ -2646,7 +2698,8 @@ export function buildCity(
   const parksGroup = buildParksMesh(data, sampleY)
   parksGroup.userData.noPs1Snap = true
   group.add(parksGroup)
-  group.add(buildAlamedaHidalgo(canteraTex, colliders, sampleY))
+  const alameda = buildAlamedaHidalgo(canteraTex, colliders, sampleY)
+  group.add(alameda.group)
   const roadsGroup = buildRoadsMeshes(data, sampleY)
   roadsGroup.userData.noPs1Snap = true
   group.add(roadsGroup)
@@ -2661,6 +2714,7 @@ export function buildCity(
 
   const foliage = buildTreesAndLamps(data, sampleY)
   group.add(foliage.group)
+  alameda.bindLampMat(foliage.lampGlowMat)
   group.add(buildDistantHorizon())
 
   // Fast 2D spatial hash broadphase + exact polygon/circle narrowphase (eliminates ALL invisible walls!)
