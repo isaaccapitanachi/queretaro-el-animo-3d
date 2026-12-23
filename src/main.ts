@@ -7,6 +7,7 @@ import { createPlayableQroBus } from './qrobus'
 import { buildCity } from './city'
 import { createLivingWorld } from './living'
 import { buildDenueStorefronts, type DenueWorld } from './denueStorefronts'
+import { buildStreetLife } from './streetLife'
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
 import { createBQElevationTracker, bqUnderBridge, bqUnloc } from './arcosCrossing'
@@ -287,6 +288,10 @@ async function init() {
   const denueWorld: DenueWorld | null = denueData ? buildDenueStorefronts(denueData) : null
   if (denueWorld) scene.add(denueWorld.group)
 
+  // Calles con vida: CFE/Telmex utility poles & catenary cables, puestos callejeros, papel picado & strollers
+  const streetLife = buildStreetLife(cityData)
+  scene.add(streetLife.group)
+
   // Selectable Player Vehicles: El Ánimo's Yellow Pickup + 2013 Nissan March (Gris Claro) + QroBus!
   const vehicles: Record<VehicleId, PlayerVehicle> = {
     animo: createAnimoTruck(),
@@ -303,6 +308,7 @@ async function init() {
   applyPs1VertexSnap(city.group)
   applyPs1VertexSnap(living.group)
   if (denueWorld) applyPs1VertexSnap(denueWorld.group)
+  applyPs1VertexSnap(streetLife.group)
   applyPs1VertexSnap(vehicles.animo.root)
   applyPs1VertexSnap(vehicles.march.root)
   applyPs1VertexSnap(vehicles.qrobus.root)
@@ -566,6 +572,7 @@ async function init() {
       for (const l of city.aqueductLights) l.intensity = 195
     }
     if (denueWorld) denueWorld.setTimeOfDay(mode)
+    streetLife.update(0, 0, mode)
   }
 
   // Camera tracking vectors (initialized early so teleportTo can snap cleanly)
@@ -1027,8 +1034,9 @@ async function init() {
       time: timeSec
     })
 
-    // Update living city (AI traffic, walking pedestrians, soaring birds) & drifting sky clouds
+    // Update living city (AI traffic, walking pedestrians, soaring birds), street life & drifting sky clouds
     living.update(dt, timeSec, vehicle.x, vehicle.z, timeOfDay)
+    streetLife.update(dt, timeSec, timeOfDay)
     skyMat.uniforms.uTime.value = timeSec
 
     audio.updateEngine(Math.abs(vehicle.speed), accelInput !== 0, activeVehicleId, timeOfDay, dt)
