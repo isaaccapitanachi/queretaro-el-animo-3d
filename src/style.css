@@ -40,6 +40,12 @@ body,
   outline: none;
 }
 
+#scene.ps1-mode {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
 /* Loader */
 #loader {
   position: fixed;

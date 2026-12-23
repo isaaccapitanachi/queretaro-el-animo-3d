@@ -60,6 +60,9 @@ async function init() {
   loaderStatus.textContent = 'Levantando 6,712 edificios y 74 arcos de cantera rosa...'
 
   // --- THREE.JS RENDERER & SCENE ---
+  type RenderStyle = 'ps1' | 'hd'
+  const PS1_TARGET_HEIGHT = 216 // Classic 384x216 at 16:9
+
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -71,6 +74,62 @@ async function init() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.08
+
+  // Low-res PS1 offscreen render target (no antialiasing, NearestFilter upscale)
+  // while keeping the HTML/CSS HUD completely sharp on top.
+  const computePs1Size = () => {
+    const aspect = Math.max(0.4, window.innerWidth / Math.max(1, window.innerHeight))
+    return {
+      width: Math.max(160, Math.round(PS1_TARGET_HEIGHT * aspect)),
+      height: PS1_TARGET_HEIGHT
+    }
+  }
+  const initialPs1Size = computePs1Size()
+  const ps1Target = new THREE.WebGLRenderTarget(initialPs1Size.width, initialPs1Size.height, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    generateMipmaps: false,
+    depthBuffer: true,
+    stencilBuffer: false,
+    samples: 0,
+    type: renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType
+  })
+  const ps1PostCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  const ps1PostScene = new THREE.Scene()
+  const ps1PostMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tDiffuse: { value: ps1Target.texture }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      varying vec2 vUv;
+      void main() {
+        gl_FragColor = texture2D(tDiffuse, vUv);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    depthTest: false,
+    depthWrite: false
+  })
+  ps1PostScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), ps1PostMat))
+
+  let renderStyle: RenderStyle = 'ps1'
+  const applyRenderStyle = (style: RenderStyle) => {
+    renderStyle = style
+    canvas.classList.toggle('ps1-mode', style === 'ps1')
+    document.querySelectorAll<HTMLButtonElement>('[data-render]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.render === style)
+    })
+  }
+  applyRenderStyle('ps1')
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#b6d6ec')
@@ -593,6 +652,13 @@ async function init() {
     })
   })
 
+  document.querySelectorAll<HTMLButtonElement>('[data-render]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyRenderStyle((btn.dataset.render as RenderStyle) || 'ps1')
+      btn.blur()
+    })
+  })
+
   spotDropdownBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     setSpotMenuOpen(spotMenu.hidden)
@@ -670,6 +736,8 @@ async function init() {
     } else if (code === 'KeyC' && !e.repeat) {
       const order: CameraMode[] = ['chase', 'hood', 'orbit']
       setCameraMode(order[(order.indexOf(cameraMode) + 1) % order.length])
+    } else if (code === 'KeyP' && !e.repeat) {
+      applyRenderStyle(renderStyle === 'ps1' ? 'hd' : 'ps1')
     } else if (code === 'KeyR' && !e.repeat) {
       teleportTo('arcos')
     }
@@ -739,6 +807,8 @@ async function init() {
     camera.aspect = window.innerWidth / window.innerHeight
     camera.updateProjectionMatrix()
     renderer.setSize(window.innerWidth, window.innerHeight)
+    const nextPs1 = computePs1Size()
+    ps1Target.setSize(nextPs1.width, nextPs1.height)
   })
 
   // Initial mood & camera snap
@@ -971,7 +1041,16 @@ async function init() {
       locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
     }
 
-    renderer.render(scene, camera)
+    if (renderStyle === 'ps1') {
+      renderer.setRenderTarget(ps1Target)
+      renderer.clear()
+      renderer.render(scene, camera)
+      renderer.setRenderTarget(null)
+      renderer.render(ps1PostScene, ps1PostCamera)
+    } else {
+      renderer.setRenderTarget(null)
+      renderer.render(scene, camera)
+    }
   }
 
   requestAnimationFrame(animate)
