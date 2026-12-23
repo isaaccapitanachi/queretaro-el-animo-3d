@@ -1,6 +1,6 @@
 {
-  "id": "queretaro-el-animo",
-  "name": "Querétaro · El Ánimo 3D",
+  "id": "queretaro-en-3d",
+  "name": "Querétaro en 3D",
   "state": "Querétaro",
   "kind": "game",
   "center": [-100.385, 20.593],
@@ -12,7 +12,7 @@
   },
   "engine": "Three.js + Vite",
   "live_url": "https://queretaro-en-3d.vercel.app/",
-  "repo_url": "https://github.com/isaaccapitanachi/queretaro-el-animo-3d",
+  "repo_url": "https://github.com/isaaccapitanachi/queretaro-en-3d",
   "author": {
     "name": "Isaac Capitanachi",
     "handle": "@isaaccapitanachi",
@@ -20,5 +20,5 @@
   },
   "data_sources": ["OpenStreetMap"],
   "license": "MIT",
-  "status": "beta"
+  "status": "live"
 }

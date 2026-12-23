@@ -76,8 +76,8 @@ Construido con **Three.js + TypeScript + Vite** sobre datos abiertos reales de *
 Requiere **Node.js 20+** (recomendado 22+).
 
 ```bash
-git clone https://github.com/isaaccapitanachi/queretaro-el-animo-3d.git
-cd queretaro-el-animo-3d
+git clone https://github.com/isaaccapitanachi/queretaro-en-3d.git
+cd queretaro-en-3d
 npm install
 npm run dev
 ```
