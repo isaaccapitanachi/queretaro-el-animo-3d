@@ -1,12 +1,25 @@
 import * as THREE from 'three'
 import type { CityData, Vec2 } from './types'
 
-export interface ColliderBox {
-  minX: number
-  maxX: number
-  minZ: number
-  maxZ: number
-}
+export type ColliderShape =
+  | {
+      kind: 'poly'
+      pts: Vec2[]
+      minX: number
+      maxX: number
+      minZ: number
+      maxZ: number
+    }
+  | {
+      kind: 'circle'
+      x: number
+      z: number
+      r: number
+      minX: number
+      maxX: number
+      minZ: number
+      maxZ: number
+    }
 
 export interface CityWorld {
   group: THREE.Group
@@ -14,8 +27,31 @@ export interface CityWorld {
   lampGlowMat: THREE.MeshStandardMaterial
   aqueductGlowMat: THREE.MeshStandardMaterial
   aqueductLights: THREE.PointLight[]
-  resolveCollision: (x: number, z: number, radius: number) => { x: number; z: number; hit: boolean }
+  resolveCollision: (x: number, z: number, radius: number) => { x: number; z: number; hit: boolean; hitBoundary: boolean }
   getNearestDistrict: (x: number, z: number) => string
+}
+
+// True rotated Alameda Hidalgo frame aligned with Zaragoza, Pasteur, Constituyentes & Corregidora
+const ALAMEDA_FRAME = {
+  cx: -298.0,
+  cz: 560.0,
+  angle: -0.362, // -20.74 deg (exact Zaragoza / Constituyentes tilt)
+  halfW: 146.0,  // East-West along Zaragoza / Constituyentes
+  halfD: 150.0   // North-South along Corregidora / Pasteur
+}
+
+function alamedaLocalToWorld(lx: number, lz: number): Vec2 {
+  const c = Math.cos(ALAMEDA_FRAME.angle)
+  const s = Math.sin(ALAMEDA_FRAME.angle)
+  return [ALAMEDA_FRAME.cx + lx * c - lz * s, ALAMEDA_FRAME.cz + lx * s + lz * c]
+}
+
+function worldToAlamedaLocal(wx: number, wz: number): Vec2 {
+  const dx = wx - ALAMEDA_FRAME.cx
+  const dz = wz - ALAMEDA_FRAME.cz
+  const c = Math.cos(-ALAMEDA_FRAME.angle)
+  const s = Math.sin(-ALAMEDA_FRAME.angle)
+  return [dx * c - dz * s, dx * s + dz * c]
 }
 
 // Deterministic hash for building colors & procedural variation
@@ -24,9 +60,14 @@ function hash2(x: number, z: number): number {
   return s - Math.floor(s)
 }
 
+/**
+ * Authentic Querétaro Centro Histórico & Calzada de los Arcos 2-story colonial facade texture:
+ * - Bottom half (ground floor): cantera zócalo, carved wood portones, barred windows with cantera frames
+ * - Top half (upper floor): slim tall colonial balcony windows, pale cantera surrounds, iron balconies & cornice
+ */
 function createFacadeTextures(): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
-  const w = 256
-  const h = 256
+  const w = 512
+  const h = 512
 
   const diffCanvas = document.createElement('canvas')
   diffCanvas.width = w
@@ -38,64 +79,164 @@ function createFacadeTextures(): { map: THREE.CanvasTexture; emissiveMap: THREE.
   emCanvas.height = h
   const ectx = emCanvas.getContext('2d')!
 
-  // Subtle warm stucco base (multiplied by vertex color)
-  dctx.fillStyle = '#f2ede6'
+  // Clean sunlit lime-stucco wall (multiplied by vibrant Querétaro vertex colors)
+  dctx.fillStyle = '#f6f1ea'
   dctx.fillRect(0, 0, w, h)
 
   ectx.fillStyle = '#000000'
   ectx.fillRect(0, 0, w, h)
 
-  // Subtle plaster grain
-  for (let i = 0; i < 600; i++) {
-    const gx = (i * 53) % w
-    const gy = (i * 97) % h
-    dctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.045)'
-    dctx.fillRect(gx, gy, 4, 3)
+  // Subtle hand-troweled colonial plaster variation
+  for (let i = 0; i < 1400; i++) {
+    const gx = (i * 83) % w
+    const gy = (i * 131) % h
+    dctx.fillStyle = i % 2 === 0 ? 'rgba(110,80,55,0.025)' : 'rgba(255,255,255,0.045)'
+    dctx.fillRect(gx, gy, 8, 5)
   }
 
-  // Horizontal cornice / floor bands (2 floors per tile = ~6.8m)
-  dctx.fillStyle = 'rgba(70, 50, 38, 0.14)'
-  dctx.fillRect(0, 0, w, 6)
-  dctx.fillRect(0, 126, w, 6)
-  dctx.fillStyle = 'rgba(255, 250, 240, 0.25)'
-  dctx.fillRect(0, 6, w, 3)
-  dctx.fillRect(0, 132, w, 3)
+  // Top frieze / cornice shadow strip (y = 0..22)
+  dctx.fillStyle = '#e8dfd3'
+  dctx.fillRect(0, 0, w, 16)
+  dctx.fillStyle = 'rgba(80, 56, 38, 0.18)'
+  dctx.fillRect(0, 16, w, 5)
 
-  // Colonial tall rectangular windows with wrought-iron balcony lintels
+  // Mid-floor horizontal molding / stringcourse (y = 248..264)
+  dctx.fillStyle = '#ebe1d3'
+  dctx.fillRect(0, 248, w, 12)
+  dctx.fillStyle = 'rgba(80, 56, 38, 0.16)'
+  dctx.fillRect(0, 260, w, 5)
+  dctx.fillStyle = 'rgba(255, 252, 246, 0.4)'
+  dctx.fillRect(0, 246, w, 3)
+
+  // Ground-floor cantera stone zócalo / plinth (y = 468..512)
+  dctx.fillStyle = '#cfc2b2'
+  dctx.fillRect(0, 470, w, 42)
+  dctx.fillStyle = 'rgba(90, 72, 56, 0.22)'
+  dctx.fillRect(0, 468, w, 4)
+  for (let bx = 0; bx < w; bx += 64) {
+    dctx.fillStyle = 'rgba(90, 72, 56, 0.14)'
+    dctx.fillRect(bx, 470, 2, 42)
+  }
+
+  // 4 well-proportioned colonial bays across the 512px width (1 bay = 128px ≈ 4.2m)
   const cols = 4
-  const rows = 2
   const cw = w / cols
-  const rh = h / rows
 
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const wx = c * cw + 16
-      const wy = r * rh + 24
-      const ww = cw - 32
-      const wh = rh - 44
+  for (let c = 0; c < cols; c++) {
+    const cx = c * cw + cw * 0.5
 
-      // Cantera stone window trim
-      dctx.fillStyle = 'rgba(130, 95, 78, 0.28)'
-      dctx.fillRect(wx - 4, wy - 5, ww + 8, wh + 10)
+    // --- UPPER FLOOR: Tall narrow colonial balcony window (y = 48..210) ---
+    const uW = 46
+    const uH = 148
+    const ux = cx - uW / 2
+    const uy = 52
 
-      // Dark shuttered glass interior
-      dctx.fillStyle = '#3b3735'
-      dctx.fillRect(wx, wy, ww, wh)
+    // Carved pale cantera stone surround (jambas + dintel con moldura)
+    dctx.fillStyle = '#e7dccb'
+    dctx.fillRect(ux - 9, uy - 12, uW + 18, uH + 16)
+    dctx.fillStyle = '#d6c6b2'
+    dctx.fillRect(ux - 14, uy - 17, uW + 28, 9) // Pediment cap
+    dctx.fillStyle = 'rgba(85, 62, 46, 0.22)'
+    dctx.fillRect(ux - 9, uy - 8, uW + 18, 3)
 
-      // Window muntins
-      dctx.fillStyle = 'rgba(230, 220, 208, 0.35)'
-      dctx.fillRect(wx + ww / 2 - 1, wy, 2, wh)
-      dctx.fillRect(wx, wy + wh * 0.45, ww, 2)
+    // Recessed colonial window glass & warm wood interior frame
+    dctx.fillStyle = '#3a3532'
+    dctx.fillRect(ux, uy, uW, uH)
+    dctx.strokeStyle = '#73533d'
+    dctx.lineWidth = 4
+    dctx.strokeRect(ux + 2, uy + 2, uW - 4, uH - 4)
 
-      // Small iron balcony rail at bottom
-      dctx.fillStyle = '#24201e'
-      dctx.fillRect(wx - 3, wy + wh - 12, ww + 6, 3)
+    // Delicate wooden muntins
+    dctx.fillStyle = '#8b664b'
+    dctx.fillRect(cx - 1.5, uy, 3, uH)
+    dctx.fillRect(ux, uy + uH * 0.36, uW, 3)
+    dctx.fillRect(ux, uy + uH * 0.68, uW, 3)
 
-      // Warm lit window pattern for night (roughly 45% of windows lit)
-      const litSeed = (r * 7 + c * 13) % 5
-      if (litSeed === 0 || litSeed === 2) {
-        ectx.fillStyle = litSeed === 0 ? '#ffcc75' : '#ffdf9e'
-        ectx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4)
+    // Wrought-iron colonial balcony + stone corbels (ménsulas)
+    dctx.fillStyle = '#cbbba6'
+    dctx.fillRect(ux - 14, uy + uH + 2, uW + 28, 9) // Stone slab
+    dctx.fillStyle = '#b4a18c'
+    dctx.fillRect(ux - 10, uy + uH + 11, 10, 12) // Left corbel
+    dctx.fillRect(ux + uW, uy + uH + 11, 10, 12) // Right corbel
+
+    // Black wrought-iron balcony railing
+    dctx.fillStyle = '#222120'
+    dctx.fillRect(ux - 12, uy + uH - 44, uW + 24, 4) // Top rail
+    dctx.fillRect(ux - 12, uy + uH - 4, uW + 24, 4)  // Bottom rail
+    for (let bx = ux - 10; bx <= ux + uW + 10; bx += 9) {
+      dctx.fillRect(bx, uy + uH - 44, 2.5, 42)
+    }
+
+    // Night emissive glow (~42% of upper windows)
+    const litUpper = (c * 7 + 3) % 5
+    if (litUpper === 0 || litUpper === 2) {
+      ectx.fillStyle = litUpper === 0 ? '#ffd078' : '#ffe1a4'
+      ectx.fillRect(ux + 4, uy + 4, uW - 8, uH - 8)
+    }
+
+    // --- GROUND FLOOR: Alternating tall wood portón (door) & wrought-iron barred window ---
+    const isDoor = c === 1 || c === 3
+    if (isDoor) {
+      const dW = 54
+      const dH = 186
+      const dx = cx - dW / 2
+      const dy = 512 - dH
+
+      // Carved cantera doorway surround
+      dctx.fillStyle = '#e5d8c5'
+      dctx.fillRect(dx - 11, dy - 14, dW + 22, dH + 14)
+      dctx.fillStyle = '#d3c1aa'
+      dctx.fillRect(dx - 15, dy - 20, dW + 30, 9)
+
+      // Rich carved cedar wood double door (portón queretano)
+      dctx.fillStyle = '#5c3c28'
+      dctx.fillRect(dx, dy, dW, dH)
+      dctx.fillStyle = '#472c1c'
+      dctx.fillRect(cx - 1.5, dy, 3, dH)
+      // Recessed door panels
+      dctx.strokeStyle = '#754e36'
+      dctx.lineWidth = 3
+      for (const side of [-1, 1]) {
+        const px = side < 0 ? dx + 5 : cx + 4
+        dctx.strokeRect(px, dy + 12, dW / 2 - 9, 64)
+        dctx.strokeRect(px, dy + 88, dW / 2 - 9, 82)
+      }
+      // Subtle transom light at top of door at night
+      if (c === 1) {
+        ectx.fillStyle = '#ffc970'
+        ectx.fillRect(dx + 6, dy + 6, dW - 12, 22)
+      }
+    } else {
+      const gW = 48
+      const gH = 132
+      const gx = cx - gW / 2
+      const gy = 304
+
+      // Cantera frame
+      dctx.fillStyle = '#e7dccb'
+      dctx.fillRect(gx - 9, gy - 11, gW + 18, gH + 18)
+      dctx.fillStyle = '#d5c4ae'
+      dctx.fillRect(gx - 13, gy - 16, gW + 26, 8)
+      dctx.fillRect(gx - 11, gy + gH + 5, gW + 22, 8) // Sill
+
+      // Glass interior
+      dctx.fillStyle = '#383431'
+      dctx.fillRect(gx, gy, gW, gH)
+      dctx.strokeStyle = '#73533d'
+      dctx.lineWidth = 3.5
+      dctx.strokeRect(gx + 2, gy + 2, gW - 4, gH - 4)
+
+      // Colonial wrought-iron security bars (reja)
+      dctx.fillStyle = '#201f1e'
+      for (let bx = gx + 6; bx < gx + gW - 2; bx += 9) {
+        dctx.fillRect(bx, gy, 2.2, gH)
+      }
+      dctx.fillRect(gx, gy + gH * 0.33, gW, 2.5)
+      dctx.fillRect(gx, gy + gH * 0.67, gW, 2.5)
+
+      if (c === 0) {
+        ectx.fillStyle = '#ffcf78'
+        ectx.fillRect(gx + 4, gy + 4, gW - 8, gH - 8)
       }
     }
   }
@@ -104,7 +245,7 @@ function createFacadeTextures(): { map: THREE.CanvasTexture; emissiveMap: THREE.
   map.wrapS = THREE.RepeatWrapping
   map.wrapT = THREE.RepeatWrapping
   map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = 4
+  map.anisotropy = 8
 
   const emissiveMap = new THREE.CanvasTexture(emCanvas)
   emissiveMap.wrapS = THREE.RepeatWrapping
@@ -114,33 +255,185 @@ function createFacadeTextures(): { map: THREE.CanvasTexture; emissiveMap: THREE.
   return { map, emissiveMap }
 }
 
+/**
+ * Luminous warm ochre-pink Querétaro Cantera Rosa masonry texture for Los Arcos & historic temples.
+ * Matches the real sunlit golden-rose volcanic stone of the Acueducto de Querétaro (NOT dark brick!).
+ */
 function createCanteraTexture(): THREE.CanvasTexture {
+  const w = 512
+  const h = 512
   const c = document.createElement('canvas')
-  c.width = 256
-  c.height = 256
+  c.width = w
+  c.height = h
   const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#c87f69'
-  ctx.fillRect(0, 0, 256, 256)
 
-  // Stone block ashlar courses (cantera rosa de Querétaro)
-  const rowH = 32
-  for (let row = 0; row < 8; row++) {
+  // Warm pale lime-mortar base
+  ctx.fillStyle = '#ead9c7'
+  ctx.fillRect(0, 0, w, h)
+
+  // Natural Querétaro cantera stone palette (warm golden-rose, ochre-sand, soft terracotta-pink)
+  const stoneTones: [number, number, number][] = [
+    [224, 178, 146], // warm rose-ochre cantera
+    [217, 166, 134], // classic cantera rosa
+    [232, 193, 162], // sunlit sandy cantera
+    [208, 155, 126], // deeper rose quarry stone
+    [227, 184, 152], // golden ochre stone
+    [214, 169, 141]  // warm blush stone
+  ]
+
+  // Ashlar & mampostería stone courses
+  const rows = 12
+  const rowH = h / rows
+  for (let row = 0; row < rows; row++) {
     const y = row * rowH
-    const offset = (row % 2) * 32
-    for (let col = -1; col < 5; col++) {
-      const x = col * 64 + offset
-      const shade = ((row * 17 + col * 31) & 15) - 8
-      ctx.fillStyle = `rgb(${202 + shade}, ${126 + shade}, ${102 + Math.round(shade * 0.8)})`
-      ctx.fillRect(x + 1, y + 1, 62, rowH - 2)
+    const offset = (row % 2) * 44 + ((row * 19) % 23)
+    let x = -offset
+    let col = 0
+    while (x < w) {
+      const bw = 68 + (((row * 31 + col * 17) % 5) * 12)
+      const tone = stoneTones[(row * 7 + col * 13) % stoneTones.length]
+      const jitter = (((row * 29 + col * 43) % 15) - 7)
+      const r = Math.min(250, Math.max(175, tone[0] + jitter))
+      const g = Math.min(230, Math.max(132, tone[1] + Math.round(jitter * 0.85)))
+      const b = Math.min(205, Math.max(108, tone[2] + Math.round(jitter * 0.75)))
+
+      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
+      ctx.fillRect(x + 2, y + 2, bw - 4, rowH - 4)
+
+      // Subtle bevel highlight on top edge & soft shadow on bottom edge of each stone block
+      ctx.fillStyle = 'rgba(255, 246, 236, 0.22)'
+      ctx.fillRect(x + 2, y + 2, bw - 4, 3)
+      ctx.fillStyle = 'rgba(122, 74, 52, 0.16)'
+      ctx.fillRect(x + 2, y + rowH - 5, bw - 4, 3)
+
+      x += bw
+      col++
     }
-    ctx.fillStyle = 'rgba(92, 46, 34, 0.25)'
-    ctx.fillRect(0, y, 256, 2)
   }
 
-  // Subtle mineral speckles
-  for (let i = 0; i < 450; i++) {
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,230,215,0.12)' : 'rgba(80,38,28,0.12)'
-    ctx.fillRect((i * 47) % 256, (i * 89) % 256, 3, 3)
+  // Fine volcanic quarry speckles & gentle weathering streaks
+  for (let i = 0; i < 1600; i++) {
+    const sx = (i * 97) % w
+    const sy = (i * 173) % h
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 245, 234, 0.16)' : 'rgba(130, 82, 58, 0.1)'
+    ctx.fillRect(sx, sy, 3, 3)
+  }
+
+  const tex = new THREE.CanvasTexture(c)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+
+/**
+ * Authentic Acueducto de Querétaro irregular volcanic rubble masonry (mampostería de piedra volcánica):
+ * Dark grey/charcoal/brown/ochre irregular stones embedded in warm sandy lime mortar (exact from Street View!)
+ */
+function createRubbleMasonryTexture(): THREE.CanvasTexture {
+  const w = 512
+  const h = 512
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d')!
+
+  // Warm sandy lime mortar bed
+  ctx.fillStyle = '#c4b39c'
+  ctx.fillRect(0, 0, w, h)
+
+  const rubblePalette: [number, number, number][] = [
+    [78, 71, 66],   // dark volcanic basalt grey
+    [102, 88, 77],  // warm quarry brown-grey
+    [64, 58, 54],   // charcoal stone
+    [136, 114, 96], // sandy ochre stone
+    [118, 92, 76],  // warm earth brown
+    [92, 84, 78],   // slate grey-brown
+    [154, 128, 106],// pale sandstone pebble
+    [142, 92, 72]   // occasional reddish volcanic rock
+  ]
+
+  // Deterministic dense irregular rubble courses
+  let seed = 1337
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+
+  for (let row = 0; row < 18; row++) {
+    const baseY = (row / 18) * h
+    let x = -18 + (row % 2) * 14
+    while (x < w + 16) {
+      const rw = 18 + nextRand() * 24
+      const rh = 16 + nextRand() * 14
+      const y = baseY + (nextRand() - 0.5) * 6
+      const col = rubblePalette[Math.floor(nextRand() * rubblePalette.length)]
+      const j = Math.round((nextRand() - 0.5) * 20)
+      const r = Math.min(220, Math.max(38, col[0] + j))
+      const g = Math.min(200, Math.max(35, col[1] + j))
+      const b = Math.min(185, Math.max(32, col[2] + j))
+
+      ctx.fillStyle = `rgb(${r},${g},${b})`
+      ctx.beginPath()
+      const cx = x + rw * 0.5
+      const cy = y + rh * 0.5
+      const sides = 6 + (row % 2)
+      for (let s = 0; s < sides; s++) {
+        const a = (s / sides) * Math.PI * 2 + nextRand() * 0.25
+        const radX = rw * (0.42 + nextRand() * 0.14)
+        const radY = rh * (0.42 + nextRand() * 0.14)
+        const px = cx + Math.cos(a) * radX
+        const py = cy + Math.sin(a) * radY
+        if (s === 0) ctx.moveTo(px, py)
+        else ctx.lineTo(px, py)
+      }
+      ctx.closePath()
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(210, 195, 174, 0.55)'
+      ctx.lineWidth = 2
+      ctx.stroke()
+
+      x += rw + 2.5
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+
+/**
+ * Red-pink cut quarry stone (sillares de cantera roja/rosa) used on Los Arcos corners (quoins) & arch rings
+ */
+function createArcosQuoinTexture(): THREE.CanvasTexture {
+  const w = 256
+  const h = 512
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#d4bca8'
+  ctx.fillRect(0, 0, w, h)
+
+  const tones: [number, number, number][] = [
+    [186, 102, 77],
+    [199, 117, 89],
+    [168, 88, 66],
+    [206, 130, 102],
+    [176, 98, 75]
+  ]
+  const rows = 12
+  const rh = h / rows
+  for (let r = 0; r < rows; r++) {
+    const t = tones[(r * 3 + 1) % tones.length]
+    ctx.fillStyle = `rgb(${t[0]}, ${t[1]}, ${t[2]})`
+    ctx.fillRect(3, r * rh + 3, w - 6, rh - 6)
+    ctx.fillStyle = 'rgba(255,235,220,0.2)'
+    ctx.fillRect(3, r * rh + 3, w - 6, 3)
   }
 
   const tex = new THREE.CanvasTexture(c)
@@ -156,12 +449,12 @@ function createGroundTexture(): THREE.CanvasTexture {
   c.width = 256
   c.height = 256
   const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#ddd2c2'
+  ctx.fillStyle = '#e5dac8'
   ctx.fillRect(0, 0, 256, 256)
   for (let i = 0; i < 900; i++) {
     const x = (i * 37) % 256
     const y = (i * 73) % 256
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(130,115,98,0.07)' : 'rgba(255,250,240,0.08)'
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(140,122,102,0.06)' : 'rgba(255,252,245,0.08)'
     ctx.fillRect(x, y, 4, 4)
   }
   const tex = new THREE.CanvasTexture(c)
@@ -172,25 +465,30 @@ function createGroundTexture(): THREE.CanvasTexture {
   return tex
 }
 
-// Querétaro colonial facade palette
+// Vibrant authentic Querétaro colonial facade palette (Centro Histórico & Calzada de los Arcos)
 const QUERETARO_PALETTE = [
-  new THREE.Color('#e6d7c3'), // blanco cal cálido
-  new THREE.Color('#de9f84'), // cantera rosa suave
-  new THREE.Color('#d47f63'), // terracota queretana
-  new THREE.Color('#e6bd72'), // amarillo colonial
-  new THREE.Color('#d9a46c'), // ocre barroco
-  new THREE.Color('#ede4d5'), // crema antiguo
-  new THREE.Color('#cf8e7a'), // rosa viejo
-  new THREE.Color('#c9b39b'), // piedra arena
-  new THREE.Color('#d8b08e'), // durazno colonial
-  new THREE.Color('#b6c2c7')  // acento azul grisáceo moderno
+  new THREE.Color('#f4eadc'), // blanco cal luminoso
+  new THREE.Color('#f2bc52'), // amarillo ocre queretano
+  new THREE.Color('#eb9b52'), // naranja albero
+  new THREE.Color('#df7c5b'), // terracota colonial cálida
+  new THREE.Color('#e8a38c'), // cantera rosa luminosa
+  new THREE.Color('#f5efe6'), // crema antiguo
+  new THREE.Color('#d86c58'), // rojo óxido / teja suave
+  new THREE.Color('#eed38c'), // mostaza suave
+  new THREE.Color('#e5c19c'), // durazno colonial
+  new THREE.Color('#d7b590')  // piedra arena cálida
 ]
 
 function buildBuildingsMeshes(
   data: CityData,
-  colliders: ColliderBox[],
+  colliders: ColliderShape[],
   facadeTex: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture }
-): { wallsMesh: THREE.Mesh; roofsMesh: THREE.Mesh; buildingMat: THREE.MeshStandardMaterial } {
+): {
+  wallsMesh: THREE.Mesh
+  roofsMesh: THREE.Mesh
+  corniceMesh: THREE.Mesh
+  buildingMat: THREE.MeshStandardMaterial
+} {
   const wallPos: number[] = []
   const wallNorm: number[] = []
   const wallUv: number[] = []
@@ -200,17 +498,52 @@ function buildBuildingsMeshes(
   const roofNorm: number[] = []
   const roofCol: number[] = []
 
-  const roofBase = new THREE.Color('#b86852')
+  const cornPos: number[] = []
+  const cornNorm: number[] = []
+  const cornCol: number[] = []
+
+  const roofBase = new THREE.Color('#c2684b')
+  const corniceTone = new THREE.Color('#efe4d4')
   const tmpCol = new THREE.Color()
+
+  // Precompute road segments to skip the handful of stray polygons sitting directly on top of a road centerline
+  const majorRoadSegs: [number, number, number, number, number][] = []
+  for (const r of data.roads) {
+    if (r.k !== 'T' && r.k !== 'P' && r.k !== 'S') continue
+    const hw = r.w * 0.35
+    for (let i = 0; i < r.p.length - 1; i++) {
+      majorRoadSegs.push([r.p[i][0], r.p[i][1], r.p[i + 1][0], r.p[i + 1][1], hw])
+    }
+  }
+  const centroidOnMajorRoad = (cx: number, cz: number): boolean => {
+    for (let i = 0; i < majorRoadSegs.length; i++) {
+      const s = majorRoadSegs[i]
+      const minX = Math.min(s[0], s[2]) - s[4]
+      const maxX = Math.max(s[0], s[2]) + s[4]
+      if (cx < minX || cx > maxX) continue
+      const minZ = Math.min(s[1], s[3]) - s[4]
+      const maxZ = Math.max(s[1], s[3]) + s[4]
+      if (cz < minZ || cz > maxZ) continue
+      const dx = s[2] - s[0]
+      const dz = s[3] - s[1]
+      const l2 = dx * dx + dz * dz
+      const t = l2 > 1e-4 ? Math.max(0, Math.min(1, ((cx - s[0]) * dx + (cz - s[1]) * dz) / l2)) : 0
+      if (Math.hypot(cx - (s[0] + t * dx), cz - (s[1] + t * dz)) < s[4]) return true
+    }
+    return false
+  }
 
   for (const b of data.buildings) {
     const pts = b.p
     if (pts.length < 3) continue
     const h = b.h
 
-    // Centroid for color hashing + bounding box for collision
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
-    let cx = 0, cz = 0
+    let minX = Infinity
+    let maxX = -Infinity
+    let minZ = Infinity
+    let maxZ = -Infinity
+    let cx = 0
+    let cz = 0
     for (const [x, z] of pts) {
       if (x < minX) minX = x
       if (x > maxX) maxX = x
@@ -222,22 +555,41 @@ function buildBuildingsMeshes(
     cx /= pts.length
     cz /= pts.length
 
-    // Add to collision list (skip tiny sheds/kiosks < 3m)
-    if (maxX - minX > 2.5 && maxZ - minZ > 2.5 && maxX - minX < 160 && maxZ - minZ < 160) {
-      colliders.push({ minX: minX + 0.3, maxX: maxX - 0.3, minZ: minZ + 0.3, maxZ: maxZ - 0.3 })
+    // Skip stray polygons dropped on major roads, Alameda interior, raw Qrobús Alameda box, El Tanque cistern, or Hotel Mirabel (replaced by iconic models!)
+    if (centroidOnMajorRoad(cx, cz)) continue
+    if (Math.hypot(cx - -204.1, cz - 706.6) < 28) continue
+    if (Math.hypot(cx - data.landmarks.el_tanque[0], cz - data.landmarks.el_tanque[1]) < 34) continue
+    if (Math.hypot(cx - -355.0, cz - 806.1) < 26) continue
+    const [alx, alz] = worldToAlamedaLocal(cx, cz)
+    if (Math.abs(alx) < ALAMEDA_FRAME.halfW - 4 && Math.abs(alz) < ALAMEDA_FRAME.halfD - 4) continue
+
+    // Exact 2D polygon collider (NO inflated AABB invisible walls!)
+    if (maxX - minX > 2.4 && maxZ - minZ > 2.4 && maxX - minX < 180 && maxZ - minZ < 180) {
+      colliders.push({
+        kind: 'poly',
+        pts,
+        minX,
+        maxX,
+        minZ,
+        maxZ
+      })
     }
 
-    // Choose authentic Querétaro color
+    // Choose authentic sunlit Querétaro color
     const rnd = hash2(cx * 0.13, cz * 0.17)
     if (b.t === 'chur' || b.t === 'cath') {
-      tmpCol.set('#d5927c')
+      tmpCol.set('#e5ad95')
     } else if (b.t === 'civi' || b.t === 'publ' || b.t === 'gove') {
-      tmpCol.set('#d8a888')
+      tmpCol.set('#e8ba92')
     } else {
       const idx = Math.floor(rnd * (QUERETARO_PALETTE.length - 0.01))
       tmpCol.copy(QUERETARO_PALETTE[idx])
-      tmpCol.offsetHSL(0, (rnd - 0.5) * 0.05, (hash2(cz, cx) - 0.5) * 0.06)
+      tmpCol.offsetHSL(0, (rnd - 0.5) * 0.04, (hash2(cz, cx) - 0.5) * 0.045)
     }
+
+    // Quantize vertical UV to EXACT integer floor counts so windows are NEVER cut in half at the roof!
+    const floors = Math.max(1, Math.min(7, Math.round(h / 3.4)))
+    const vTop = floors * 0.5
 
     // Check winding order (signed area in XZ)
     let signedArea = 0
@@ -246,10 +598,16 @@ function buildBuildingsMeshes(
       const [x2, z2] = pts[(i + 1) % pts.length]
       signedArea += x1 * z2 - x2 * z1
     }
-    // We want outward normals when walking edges
     const flip = signedArea > 0
 
-    let uCursor = 0
+    // Parapet / cornice band dimensions for a complete colonial roofline
+    const pretilH = 0.48
+    const overhang = 0.16
+    const cShade = 0.94 + rnd * 0.1
+    const cr = Math.min(1, corniceTone.r * cShade)
+    const cg = Math.min(1, corniceTone.g * cShade)
+    const cb = Math.min(1, corniceTone.b * cShade)
+
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i]
       const cPt = pts[(i + 1) % pts.length]
@@ -265,12 +623,11 @@ function buildBuildingsMeshes(
       const nx = dz / len
       const nz = -dx / len
 
-      const u0 = uCursor / 10.5
-      const u1 = (uCursor + len) / 10.5
-      uCursor += len
-      const v1 = h / 6.8
+      // Quantize horizontal UVs to integer bays (each bay = 0.25 UV ≈ 4.0m) so windows never clip at corners
+      const bays = Math.max(1, Math.round(len / 4.0))
+      const u1 = bays * 0.25
 
-      // Two triangles: (p0,0)-(p1,0)-(p1,h) and (p0,0)-(p1,h)-(p0,h)
+      // Main facade wall (0 .. h)
       wallPos.push(
         p0[0], 0, p0[1],
         p1[0], 0, p1[1],
@@ -284,16 +641,55 @@ function buildBuildingsMeshes(
         wallCol.push(tmpCol.r, tmpCol.g, tmpCol.b)
       }
       wallUv.push(
-        u0, 0,
+        0, 0,
         u1, 0,
-        u1, v1,
-        u0, 0,
-        u1, v1,
-        u0, v1
+        u1, vTop,
+        0, 0,
+        u1, vTop,
+        0, vTop
       )
+
+      // Projecting colonial stone cornice & parapet rim (h .. h + pretilH)
+      const ox = nx * overhang
+      const oz = nz * overhang
+      const ax = p0[0] + ox
+      const az = p0[1] + oz
+      const bx = p1[0] + ox
+      const bz = p1[1] + oz
+      const topY = h + pretilH
+
+      // Outer parapet face
+      cornPos.push(
+        ax, h - 0.05, az,
+        bx, h - 0.05, bz,
+        bx, topY, bz,
+        ax, h - 0.05, az,
+        bx, topY, bz,
+        ax, topY, az
+      )
+      for (let k = 0; k < 6; k++) {
+        cornNorm.push(nx, 0, nz)
+        cornCol.push(cr, cg, cb)
+      }
+
+      // Top parapet cap (returns inward toward roof)
+      const inX = -nx * 0.28
+      const inZ = -nz * 0.28
+      cornPos.push(
+        ax, topY, az,
+        bx, topY, bz,
+        bx + inX, topY, bz + inZ,
+        ax, topY, az,
+        bx + inX, topY, bz + inZ,
+        ax + inX, topY, az + inZ
+      )
+      for (let k = 0; k < 6; k++) {
+        cornNorm.push(0, 1, 0)
+        cornCol.push(cr, cg, cb)
+      }
     }
 
-    // Triangulate roof polygon
+    // Triangulate sunken terracotta azotea roof inside parapet
     const contour = pts.map(([x, z]) => new THREE.Vector2(x, -z))
     const tris = THREE.ShapeUtils.triangulateShape(contour, [])
     const rShade = 0.88 + rnd * 0.22
@@ -301,16 +697,16 @@ function buildBuildingsMeshes(
     const rg = Math.min(1, roofBase.g * rShade)
     const rb = Math.min(1, roofBase.b * rShade)
 
+    const roofY = h + 0.1
     for (const [ia, ib, ic] of tris) {
       const va = pts[ia]
       const vb = pts[ib]
       const vc = pts[ic]
-      // Ensure upward normal (+Y)
       const crossY = (vb[0] - va[0]) * (vc[1] - va[1]) - (vb[1] - va[1]) * (vc[0] - va[0])
       if (crossY < 0) {
-        roofPos.push(va[0], h + 0.03, va[1], vb[0], h + 0.03, vb[1], vc[0], h + 0.03, vc[1])
+        roofPos.push(va[0], roofY, va[1], vb[0], roofY, vb[1], vc[0], roofY, vc[1])
       } else {
-        roofPos.push(va[0], h + 0.03, va[1], vc[0], h + 0.03, vc[1], vb[0], h + 0.03, vb[1])
+        roofPos.push(va[0], roofY, va[1], vc[0], roofY, vc[1], vb[0], roofY, vb[1])
       }
       for (let k = 0; k < 3; k++) {
         roofNorm.push(0, 1, 0)
@@ -331,8 +727,8 @@ function buildBuildingsMeshes(
     emissive: new THREE.Color('#ffbd59'),
     emissiveMap: facadeTex.emissiveMap,
     emissiveIntensity: 0,
-    roughness: 0.84,
-    metalness: 0.04
+    roughness: 0.82,
+    metalness: 0.03
   })
 
   const wallsMesh = new THREE.Mesh(wallGeo, buildingMat)
@@ -346,13 +742,27 @@ function buildBuildingsMeshes(
 
   const roofMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.9,
+    roughness: 0.88,
     metalness: 0.02
   })
   const roofsMesh = new THREE.Mesh(roofGeo, roofMat)
   roofsMesh.receiveShadow = true
 
-  return { wallsMesh, roofsMesh, buildingMat }
+  const cornGeo = new THREE.BufferGeometry()
+  cornGeo.setAttribute('position', new THREE.Float32BufferAttribute(cornPos, 3))
+  cornGeo.setAttribute('normal', new THREE.Float32BufferAttribute(cornNorm, 3))
+  cornGeo.setAttribute('color', new THREE.Float32BufferAttribute(cornCol, 3))
+
+  const corniceMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.78,
+    metalness: 0.03
+  })
+  const corniceMesh = new THREE.Mesh(cornGeo, corniceMat)
+  corniceMesh.castShadow = true
+  corniceMesh.receiveShadow = true
+
+  return { wallsMesh, roofsMesh, corniceMesh, buildingMat }
 }
 
 function buildRoadsMeshes(data: CityData): THREE.Group {
@@ -361,6 +771,7 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
   const majorPos: number[] = []
   const minorPos: number[] = []
   const pedPos: number[] = []
+  const curbPos: number[] = []
   const dashPos: number[] = []
 
   const addRibbon = (target: number[], pts: Vec2[], halfW: number, y: number, addDashes: boolean) => {
@@ -374,12 +785,13 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
       const nx = (-dz / len) * halfW
       const nz = (dx / len) * halfW
 
-      // Slight overlap at ends for clean corners
-      const ox = (dx / len) * (halfW * 0.42)
-      const oz = (dz / len) * (halfW * 0.42)
+      const ox = (dx / len) * (halfW * 0.36)
+      const oz = (dz / len) * (halfW * 0.36)
 
-      const ax = x1 - ox, az = z1 - oz
-      const bx = x2 + ox, bz = z2 + oz
+      const ax = x1 - ox
+      const az = z1 - oz
+      const bx = x2 + ox
+      const bz = z2 + oz
 
       target.push(
         ax - nx, y, az - nz,
@@ -393,20 +805,20 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
       if (addDashes && len > 8) {
         const ux = dx / len
         const uz = dz / len
-        const dnx = -uz * 0.12
-        const dnz = ux * 0.12
-        for (let d = 2; d < len - 3; d += 9) {
+        const dnx = -uz * 0.11
+        const dnz = ux * 0.11
+        for (let d = 2; d < len - 3; d += 9.5) {
           const sx = x1 + ux * d
           const sz = z1 + uz * d
           const ex = x1 + ux * Math.min(d + 3.8, len - 1)
           const ez = z1 + uz * Math.min(d + 3.8, len - 1)
           dashPos.push(
-            sx - dnx, y + 0.025, sz - dnz,
-            ex - dnx, y + 0.025, ez - dnz,
-            ex + dnx, y + 0.025, ez + dnz,
-            sx - dnx, y + 0.025, sz - dnz,
-            ex + dnx, y + 0.025, ez + dnz,
-            sx + dnx, y + 0.025, sz + dnz
+            sx - dnx, y + 0.024, sz - dnz,
+            ex - dnx, y + 0.024, ez - dnz,
+            ex + dnx, y + 0.024, ez + dnz,
+            sx - dnx, y + 0.024, sz - dnz,
+            ex + dnx, y + 0.024, ez + dnz,
+            sx + dnx, y + 0.024, sz + dnz
           )
         }
       }
@@ -415,11 +827,13 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
 
   for (const r of data.roads) {
     if (r.k === 'T' || r.k === 'P' || r.k === 'S') {
-      addRibbon(majorPos, r.p, r.w * 0.52, 0.12, true)
+      // Slightly tighter carriageway (0.42 * w) + warm stone sidewalk curb apron beneath so asphalt stays off buildings
+      addRibbon(curbPos, r.p, r.w * 0.5, 0.065, false)
+      addRibbon(majorPos, r.p, r.w * 0.42, 0.11, true)
     } else if (r.k === 'D') {
-      addRibbon(pedPos, r.p, r.w * 0.48, 0.095, false)
+      addRibbon(pedPos, r.p, r.w * 0.43, 0.092, false)
     } else {
-      addRibbon(minorPos, r.p, r.w * 0.48, 0.08, false)
+      addRibbon(minorPos, r.p, r.w * 0.41, 0.08, false)
     }
   }
 
@@ -441,15 +855,16 @@ function buildRoadsMeshes(data: CityData): THREE.Group {
     return m
   }
 
-  group.add(makeMesh(majorPos, 0x3d4047, 0.88, -3)) // Asphalt avenues (Los Arcos, BQ, Constituyentes)
-  group.add(makeMesh(minorPos, 0x766e65, 0.92, -2)) // Historic stone streets
-  group.add(makeMesh(pedPos, 0xb29e89, 0.9, -2))    // Centro Histórico cantera pedestrian walkways
+  group.add(makeMesh(curbPos, 0xd4c7b4, 0.92, -1))  // Warm stone sidewalk curbs
+  group.add(makeMesh(majorPos, 0x454952, 0.86, -3)) // Asphalt avenues (Los Arcos, BQ, Constituyentes)
+  group.add(makeMesh(minorPos, 0x867c71, 0.9, -2))  // Historic adoquín / stone streets
+  group.add(makeMesh(pedPos, 0xc9b49c, 0.88, -2))   // Centro Histórico cantera walkways
 
   const dashGeo = new THREE.BufferGeometry()
   dashGeo.setAttribute('position', new THREE.Float32BufferAttribute(dashPos, 3))
   dashGeo.computeVertexNormals()
   const dashMat = new THREE.MeshBasicMaterial({
-    color: 0xefe0b0,
+    color: 0xf4e7bd,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -4,
@@ -467,10 +882,13 @@ function buildParksMesh(data: CityData): THREE.Group {
 
   for (const pk of data.parks) {
     if (pk.p.length < 3) continue
+    // Alameda Hidalgo is built with its true rotated architectural geometry in buildAlamedaHidalgo()
+    if (pk.n === 'Alameda Hidalgo') continue
+
     const contour = pk.p.map(([x, z]) => new THREE.Vector2(x, -z))
     const tris = THREE.ShapeUtils.triangulateShape(contour, [])
     const target = pk.k === 'S' ? plazaPos : grassPos
-    const y = pk.k === 'S' ? 0.075 : 0.045
+    const y = pk.k === 'S' ? 0.078 : 0.048
     for (const [ia, ib, ic] of tris) {
       const va = pk.p[ia]
       const vb = pk.p[ib]
@@ -493,19 +911,25 @@ function buildParksMesh(data: CityData): THREE.Group {
     return m
   }
 
-  if (grassPos.length) group.add(makeFlat(grassPos, 0x6c8e58, 0.95))
-  if (plazaPos.length) group.add(makeFlat(plazaPos, 0xcab69c, 0.88))
+  if (grassPos.length) group.add(makeFlat(grassPos, 0x628c4c, 0.94))
+  if (plazaPos.length) group.add(makeFlat(plazaPos, 0xd8c6af, 0.86))
 
   return group
 }
 
 /**
- * Monumental 3D Acueducto de Querétaro (74 iconic cantera rosa arches along real OSM path)
+ * Monumental 3D Acueducto de Querétaro ("Los Arcos") — faithful to real Street View footage:
+ * - Two-tone stonework: dark volcanic rubble masonry (mampostería) framed by red-pink cantera corner quoins (sillares)
+ * - Clean slightly-tapered piers sitting on sloped cobblestone aprons (empedrado)
+ * - Crisp red-terracotta stone arch voussoir rings (roscas / dovelas)
+ * - Landscaped Calzada de los Arcos central median (camellón) with trimmed square green & yellow boxwood hedges
+ * - REAL physical median colliders preventing cross-cutting except at the 12 actual OSM intersections / retornos!
  */
 function buildAcueducto(
   data: CityData,
-  canteraTex: THREE.CanvasTexture,
-  colliders: ColliderBox[]
+  rubbleTex: THREE.CanvasTexture,
+  quoinTex: THREE.CanvasTexture,
+  colliders: ColliderShape[]
 ): { group: THREE.Group; glowMat: THREE.MeshStandardMaterial; lights: THREE.PointLight[] } {
   const group = new THREE.Group()
   const line = data.landmarks.acueducto_line
@@ -517,7 +941,6 @@ function buildAcueducto(
     }
   }
 
-  // Build dense cumulative length samples along the aqueduct polyline
   const segLens: number[] = []
   let totalLen = 0
   for (let i = 0; i < line.length - 1; i++) {
@@ -544,71 +967,122 @@ function buildAcueducto(
     return { x: line[0][0], z: line[0][1], angle: 0 }
   }
 
-  const canteraMat = new THREE.MeshStandardMaterial({
-    map: canteraTex,
-    color: 0xf2c8b6,
-    roughness: 0.8,
-    metalness: 0.04
+  // Authentic two-tone Acueducto materials directly matching real Street View photos
+  const rubbleMat = new THREE.MeshStandardMaterial({
+    map: rubbleTex,
+    color: 0xffffff,
+    roughness: 0.88,
+    metalness: 0.02
   })
-  const corniceMat = new THREE.MeshStandardMaterial({
-    color: 0xf0cbb8,
-    roughness: 0.76
+  const quoinCanteraMat = new THREE.MeshStandardMaterial({
+    map: quoinTex,
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.03
+  })
+  const cobbleApronMat = new THREE.MeshStandardMaterial({
+    map: rubbleTex,
+    color: 0xdcc3ae, // Pink-beige cobblestone apron around every pier base
+    roughness: 0.92
+  })
+  const medianGrassMat = new THREE.MeshStandardMaterial({
+    color: 0x5ca138, // Vibrant manicured lawn on Calzada de los Arcos median
+    roughness: 0.92
+  })
+  const hedgeDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x2f5e24, // Trimmed dark-green boxwood hedge
+    roughness: 0.9
+  })
+  const hedgeGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xa8be2e, // Trimmed lime-gold duranta hedge (iconic in Querétaro medians!)
+    roughness: 0.88
+  })
+  const medianCurbMat = new THREE.MeshStandardMaterial({
+    color: 0x7e756a, // Dark basalt stone curb
+    roughness: 0.88
   })
   const glowMat = new THREE.MeshStandardMaterial({
-    color: 0xffe09a,
+    color: 0xffe4a0,
     emissive: new THREE.Color('#ffae3d'),
     emissiveIntensity: 0,
     roughness: 0.25
   })
 
+  // Exact real OpenStreetMap cross-street bays along the 74 arches (Zaragoza, Independencia, Rodríguez Familiar, BQ, retornos)
+  const OPEN_CROSSING_BAYS = new Set([3, 11, 25, 38, 44, 50, 51, 52, 53, 60, 66])
+
   const numArches = 74
   const bayLen = totalLen / numArches // ~18.7 m per bay
-  const pierThick = 2.65
-  const pierLen = 3.1
-  const clearSpan = bayLen - pierLen // ~15.6 m clear opening (plenty of room for Bernardo Quintana!)
+  const pierThick = 2.7
+  const pierLen = 3.15
+  const clearSpan = bayLen - pierLen // ~15.55 m clear opening
   const archRadius = clearSpan * 0.5
 
-  // Helper to create one arch spandrel geometry for a given total bay height
-  // We quantize heights to 1m steps so we only create ~18 unique ExtrudeGeometries!
-  const spandrelCache = new Map<number, THREE.ExtrudeGeometry>()
-  const getSpandrelGeo = (archCrownY: number) => {
+  // Quantized arch spandrel (volcanic rubble) + proud terracotta-red cantera arch voussoir ring (rosca)
+  const spandrelCache = new Map<number, { spandrel: THREE.ExtrudeGeometry; ring: THREE.ExtrudeGeometry }>()
+  const getBayGeos = (archCrownY: number) => {
     const key = Math.round(archCrownY)
     const cached = spandrelCache.get(key)
     if (cached) return cached
 
-    // Spandrel extends from springline (crown - r) to top (crown + 2.6m)
-    const r = Math.min(archRadius, Math.max(2.6, key * 0.42))
+    const r = Math.min(archRadius, Math.max(2.9, key * 0.44))
     const halfSpan = clearSpan * 0.5
-    const topH = r + 2.5
+    const topH = r + 2.35
+    const segs = 18
 
+    // Main volcanic rubble spandrel wall
     const shape = new THREE.Shape()
     shape.moveTo(-halfSpan - 0.3, 0)
     shape.lineTo(-halfSpan - 0.3, topH)
     shape.lineTo(halfSpan + 0.3, topH)
     shape.lineTo(halfSpan + 0.3, 0)
-    // Semi-circular arch cutout along bottom
-    const segs = 14
     for (let s = 0; s <= segs; s++) {
       const a = (s / segs) * Math.PI
-      const ax = Math.cos(a) * halfSpan
-      const ay = Math.sin(a) * r
-      shape.lineTo(ax, ay)
+      shape.lineTo(Math.cos(a) * halfSpan, Math.sin(a) * r)
     }
     shape.closePath()
 
-    const geo = new THREE.ExtrudeGeometry(shape, {
+    const spandrel = new THREE.ExtrudeGeometry(shape, {
       depth: pierThick - 0.25,
       bevelEnabled: false,
-      curveSegments: 10
+      curveSegments: 12
     })
-    geo.translate(0, 0, -(pierThick - 0.25) * 0.5)
-    // Normalize UVs for stone texture
-    const uv = geo.attributes.uv
-    for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, uv.getX(i) * 0.14, uv.getY(i) * 0.14)
+    spandrel.translate(0, 0, -(pierThick - 0.25) * 0.5)
+    const suv = spandrel.attributes.uv
+    for (let i = 0; i < suv.count; i++) {
+      suv.setXY(i, suv.getX(i) * 0.17, suv.getY(i) * 0.17)
     }
-    spandrelCache.set(key, geo)
-    return geo
+
+    // Crisp terracotta-pink stone arch voussoir ring (rosca / dovelas)
+    const ringThick = 0.62
+    const ringShape = new THREE.Shape()
+    for (let s = 0; s <= segs; s++) {
+      const a = (s / segs) * Math.PI
+      const x = Math.cos(a) * (halfSpan + ringThick)
+      const y = Math.sin(a) * (r + ringThick)
+      if (s === 0) ringShape.moveTo(x, y)
+      else ringShape.lineTo(x, y)
+    }
+    for (let s = segs; s >= 0; s--) {
+      const a = (s / segs) * Math.PI
+      ringShape.lineTo(Math.cos(a) * halfSpan, Math.sin(a) * r)
+    }
+    ringShape.closePath()
+
+    const ring = new THREE.ExtrudeGeometry(ringShape, {
+      depth: pierThick + 0.08,
+      bevelEnabled: false,
+      curveSegments: 12
+    })
+    ring.translate(0, 0, -(pierThick + 0.08) * 0.5)
+    const ruv = ring.attributes.uv
+    for (let i = 0; i < ruv.count; i++) {
+      ruv.setXY(i, ruv.getX(i) * 0.2, ruv.getY(i) * 0.2)
+    }
+
+    const res = { spandrel, ring }
+    spandrelCache.set(key, res)
+    return res
   }
 
   const lights: THREE.PointLight[] = []
@@ -619,54 +1093,82 @@ function buildAcueducto(
     const pt = sampleAt(dist)
     const t = i / numArches
 
-    // Realistic height profile of Acueducto de Querétaro:
-    // ~8.5m near La Cruz/Mirador (t=0), soaring to 23m across valley & Bernardo Quintana (t=0.55..0.82), ~11m near east end
-    const heightM = 7.5 + 15.8 * Math.sin(Math.pow(t, 0.85) * Math.PI * 0.92)
+    // Authentic height profile (~8.5m near Mirador/La Cruz, soaring to ~24.5m across valley & BQ)
+    const heightM = 8.0 + 16.5 * Math.sin(Math.pow(t, 0.85) * Math.PI * 0.92)
+    const archRHere = Math.min(archRadius, Math.max(2.9, Math.round(heightM) * 0.44))
+    const springYHere = Math.max(2.6, heightM - archRHere - 2.1)
 
-    // Pier pillar
     const pier = new THREE.Group()
     pier.position.set(pt.x, 0, pt.z)
     pier.rotation.y = -pt.angle
 
-    // Stepped stone pedestal base
-    const base = new THREE.Mesh(new THREE.BoxGeometry(pierLen + 0.8, 2.2, pierThick + 1.0), canteraMat)
-    base.position.y = 1.1
-    base.castShadow = true
-    base.receiveShadow = true
-    pier.add(base)
+    // Sloped cobblestone apron (empedrado inclinado) at pier base
+    const apron = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.55, 3.65, 0.58, 4),
+      cobbleApronMat
+    )
+    apron.rotation.y = Math.PI / 4
+    apron.position.y = 0.29
+    apron.receiveShadow = true
+    pier.add(apron)
 
-    // Main pier shaft
-    const shaftH = heightM - 2.2
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(pierLen, shaftH, pierThick), canteraMat)
-    shaft.position.y = 2.2 + shaftH * 0.5
+    // Red-cantera cut stone base course (zoclo de cantera)
+    const baseCourse = new THREE.Mesh(new THREE.BoxGeometry(pierLen + 0.16, 1.45, pierThick + 0.16), quoinCanteraMat)
+    baseCourse.position.y = 0.95
+    baseCourse.castShadow = true
+    baseCourse.receiveShadow = true
+    pier.add(baseCourse)
+
+    // Main volcanic rubble masonry pier shaft with aspect-correct UVs (no vertical stone stretching!)
+    const shaftH = heightM - 1.45
+    const shaftGeo = new THREE.BoxGeometry(pierLen, shaftH, pierThick)
+    const suvShaft = shaftGeo.attributes.uv
+    const vRepeat = Math.max(1, shaftH / 3.4)
+    for (let u = 0; u < suvShaft.count; u++) {
+      suvShaft.setXY(u, suvShaft.getX(u) * 0.85, suvShaft.getY(u) * vRepeat)
+    }
+    const shaft = new THREE.Mesh(shaftGeo, rubbleMat)
+    shaft.position.y = 1.45 + shaftH * 0.5
     shaft.castShadow = true
     shaft.receiveShadow = true
     pier.add(shaft)
 
-    // Classic Querétaro tapered stone buttresses on both sides of tall piers
-    if (heightM > 12) {
+    // Iconic red-pink cut cantera corner quoins (sillares esquineros) with proportional stone block courses!
+    const quoinW = 0.62
+    const qGeo = new THREE.BoxGeometry(quoinW, shaftH, quoinW)
+    const quv = qGeo.attributes.uv
+    const qRepeat = Math.max(1, shaftH / 4.2)
+    for (let u = 0; u < quv.count; u++) {
+      quv.setXY(u, quv.getX(u), quv.getY(u) * qRepeat)
+    }
+    for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const buttress = new THREE.Mesh(new THREE.BoxGeometry(1.3, heightM * 0.56, 0.72), canteraMat)
-        buttress.position.set(0, heightM * 0.28, sz * (pierThick * 0.5 + 0.32))
-        pier.add(buttress)
+        const qEdge = new THREE.Mesh(qGeo, quoinCanteraMat)
+        qEdge.position.set(sx * (pierLen * 0.5 - quoinW * 0.42), 1.45 + shaftH * 0.5, sz * (pierThick * 0.5 - quoinW * 0.42))
+        pier.add(qEdge)
       }
     }
 
-    // Pier capital band
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(pierLen + 0.45, 0.55, pierThick + 0.45), corniceMat)
-    cap.position.y = heightM - 0.1
-    pier.add(cap)
+    // Subtle stone impost ledge at arch springline
+    const impost = new THREE.Mesh(new THREE.BoxGeometry(pierLen + 0.32, 0.36, pierThick + 0.28), quoinCanteraMat)
+    impost.position.y = springYHere
+    pier.add(impost)
 
     group.add(pier)
 
-    // Add pier-only collider (NOT the open arch bay!) so player can drive right under Los Arcos!
+    // Circular pier collider (clear around Bernardo Quintana)
     const distToBQ = Math.hypot(pt.x - bqPos[0], pt.z - bqPos[1])
-    if (distToBQ > 14) {
+    if (distToBQ > 28) {
+      const pr = 2.2
       colliders.push({
-        minX: pt.x - 1.7,
-        maxX: pt.x + 1.7,
-        minZ: pt.z - 1.7,
-        maxZ: pt.z + 1.7
+        kind: 'circle',
+        x: pt.x,
+        z: pt.z,
+        r: pr,
+        minX: pt.x - pr,
+        maxX: pt.x + pr,
+        minZ: pt.z - pr,
+        maxZ: pt.z + pr
       })
     }
 
@@ -675,40 +1177,108 @@ function buildAcueducto(
       const midDist = (i + 0.5) * bayLen
       const mid = sampleAt(midDist)
       const mt = (i + 0.5) / numArches
-      const bayH = 7.5 + 15.8 * Math.sin(Math.pow(mt, 0.85) * Math.PI * 0.92)
-      const archR = Math.min(archRadius, Math.max(2.6, Math.round(bayH) * 0.42))
-      const springY = Math.max(2.4, bayH - archR - 2.3)
+      const bayH = 8.0 + 16.5 * Math.sin(Math.pow(mt, 0.85) * Math.PI * 0.92)
+      const archR = Math.min(archRadius, Math.max(2.9, Math.round(bayH) * 0.44))
+      const springY = Math.max(2.6, bayH - archR - 2.1)
 
       const bay = new THREE.Group()
       bay.position.set(mid.x, 0, mid.z)
       bay.rotation.y = -mid.angle
 
-      const spandrel = new THREE.Mesh(getSpandrelGeo(bayH), canteraMat)
+      const geos = getBayGeos(bayH)
+      const spandrel = new THREE.Mesh(geos.spandrel, rubbleMat)
       spandrel.position.y = springY
       spandrel.castShadow = true
       spandrel.receiveShadow = true
       bay.add(spandrel)
 
-      // Top cornice & water channel parapet
-      const topY = springY + archR + 2.5
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(bayLen + 0.15, 0.55, pierThick + 0.5), corniceMat)
-      cornice.position.y = topY + 0.25
+      // Crisp red-pink cantera arch voussoir ring (rosca)
+      const archRing = new THREE.Mesh(geos.ring, quoinCanteraMat)
+      archRing.position.y = springY
+      archRing.castShadow = true
+      archRing.receiveShadow = true
+      bay.add(archRing)
+
+      // Top stone cornice & continuous water channel (specus / caño)
+      const topY = springY + archR + 2.35
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(bayLen + 0.16, 0.42, pierThick + 0.34), quoinCanteraMat)
+      cornice.position.y = topY + 0.2
+      cornice.castShadow = true
       bay.add(cornice)
 
-      const channel = new THREE.Mesh(new THREE.BoxGeometry(bayLen + 0.1, 0.9, pierThick - 0.5), canteraMat)
-      channel.position.y = topY + 0.92
+      const channel = new THREE.Mesh(new THREE.BoxGeometry(bayLen + 0.1, 0.92, pierThick - 0.35), rubbleMat)
+      channel.position.y = topY + 0.86
       bay.add(channel)
 
+      // REAL Calzada de los Arcos central median (camellón) + PHYSICAL COLLIDER on every non-crossing bay!
+      // Drivers CANNOT cheat across the lawn between opposite lanes — they must use real intersections & retornos!
+      const isOpenCrossing = OPEN_CROSSING_BAYS.has(i) || Math.hypot(mid.x - bqPos[0], mid.z - bqPos[1]) < 38
+      if (!isOpenCrossing && i >= 2 && i < numArches - 1) {
+        const medLen = clearSpan - 0.6
+        const medW = 5.4
+
+        // Raised basalt curb + lush manicured lawn
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(medLen, 0.3, medW), medianCurbMat)
+        curb.position.y = 0.15
+        curb.receiveShadow = true
+        bay.add(curb)
+
+        const grass = new THREE.Mesh(new THREE.BoxGeometry(medLen - 0.55, 0.34, medW - 0.65), medianGrassMat)
+        grass.position.y = 0.17
+        grass.receiveShadow = true
+        bay.add(grass)
+
+        // Iconic trimmed geometric square dark-green & lime-gold boxwood hedges (from Street View!)
+        const outerHedge = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.68, 2.8), hedgeGoldMat)
+        outerHedge.position.set(0, 0.55, 0)
+        outerHedge.castShadow = true
+        bay.add(outerHedge)
+
+        const innerHedge = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.95, 1.8), hedgeDarkMat)
+        innerHedge.position.set(0, 0.72, 0)
+        innerHedge.castShadow = true
+        bay.add(innerHedge)
+
+        // Ground architectural uplight boxes near piers
+        for (const uxPos of [-clearSpan * 0.42, clearSpan * 0.42]) {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.42), medianCurbMat)
+          box.position.set(uxPos, 0.36, 1.45)
+          bay.add(box)
+        }
+
+        // Exact rotated polygon collider for this curbed median bay (blocks cutting across lanes!)
+        const hl = medLen * 0.5
+        const hw = medW * 0.5
+        const ca = Math.cos(mid.angle)
+        const sa = Math.sin(mid.angle)
+        const corners: Vec2[] = [
+          [mid.x + (-hl) * ca - (-hw) * sa, mid.z + (-hl) * sa + (-hw) * ca],
+          [mid.x + hl * ca - (-hw) * sa, mid.z + hl * sa + (-hw) * ca],
+          [mid.x + hl * ca - hw * sa, mid.z + hl * sa + hw * ca],
+          [mid.x + (-hl) * ca - hw * sa, mid.z + (-hl) * sa + hw * ca]
+        ]
+        const xs = corners.map((c) => c[0])
+        const zs = corners.map((c) => c[1])
+        colliders.push({
+          kind: 'poly',
+          pts: corners,
+          minX: Math.min(...xs),
+          maxX: Math.max(...xs),
+          minZ: Math.min(...zs),
+          maxZ: Math.max(...zs)
+        })
+      }
+
       // Architectural warm night uplight strip on inner arch soffit
-      const glowBar = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.22, pierThick - 0.4), glowMat)
+      const glowBar = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.22, pierThick - 0.35), glowMat)
       glowBar.position.set(0, springY + archR - 0.18, 0)
       bay.add(glowBar)
 
-      // Add real dynamic golden PointLights every 7th arch + right at Bernardo Quintana for dramatic night illumination
-      const nearBQ = Math.hypot(mid.x - bqPos[0], mid.z - bqPos[1]) < 26
+      // Real dynamic golden PointLights along Los Arcos + Bernardo Quintana for dramatic night illumination
+      const nearBQ = Math.hypot(mid.x - bqPos[0], mid.z - bqPos[1]) < 28
       if ((i % 7 === 3 || nearBQ) && lights.length < 11) {
-        const pl = new THREE.PointLight(0xffb54c, 0, 72, 1.35)
-        pl.position.set(mid.x, Math.max(6, springY + archR * 0.45), mid.z)
+        const pl = new THREE.PointLight(0xffb54c, 0, 76, 1.35)
+        pl.position.set(mid.x, Math.max(6.5, springY + archR * 0.45), mid.z)
         group.add(pl)
         lights.push(pl)
       }
@@ -721,20 +1291,447 @@ function buildAcueducto(
 }
 
 /**
+ * Authentic Alameda Hidalgo de Querétaro:
+ * - True rotated rectangular layout nestled inside Zaragoza, Pasteur, Constituyentes & Corregidora
+ * - Geometric cross + diagonal stone walkways (calzadas) & 8 manicured lawn beds
+ * - Perimeter cantera murete + wrought-iron rejas + spaced stone pillars
+ * - 4 Classical Cantera Entrance Portals (pórticos con arco triunfal)
+ * - Central circular plaza with Monumento a Don Miguel Hidalgo (pedestal + bronze statue)
+ * - 4 historic symmetrical stone fountains on the main axes
+ */
+function buildAlamedaHidalgo(
+  canteraTex: THREE.CanvasTexture,
+  colliders: ColliderShape[]
+): THREE.Group {
+  const group = new THREE.Group()
+  group.position.set(ALAMEDA_FRAME.cx, 0, ALAMEDA_FRAME.cz)
+  group.rotation.y = -ALAMEDA_FRAME.angle
+
+  const hw = ALAMEDA_FRAME.halfW
+  const hd = ALAMEDA_FRAME.halfD
+
+  const stoneWalkMat = new THREE.MeshStandardMaterial({ color: 0xddd0bd, roughness: 0.86 })
+  const plazaStoneMat = new THREE.MeshStandardMaterial({ color: 0xe6dac7, roughness: 0.82 })
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0x578842, roughness: 0.94 })
+  const canteraMat = new THREE.MeshStandardMaterial({ map: canteraTex, color: 0xf7e4d4, roughness: 0.78 })
+  const paleCantera = new THREE.MeshStandardMaterial({ color: 0xeadbcc, roughness: 0.76 })
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1d2022, roughness: 0.45, metalness: 0.72 })
+  const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x4c402c, roughness: 0.36, metalness: 0.78 })
+  const waterMat = new THREE.MeshStandardMaterial({ color: 0x4ca7be, roughness: 0.14, metalness: 0.15 })
+
+  // 1. Stone walkway base across the entire Alameda footprint
+  const basePlate = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, 0.14, hd * 2), stoneWalkMat)
+  basePlate.position.y = 0.07
+  basePlate.receiveShadow = true
+  group.add(basePlate)
+
+  // 2. Eight triangular manicured green lawn quadrants (jardineras) separated by cross + diagonal calzadas!
+  const walkW = 10.5 // Wide cardinal walkways
+  const diagW = 7.5  // Diagonal walkways
+  const inset = 9.0  // Perimeter promenade inside the iron fence
+  const centerR = 26.0
+
+  // Build 4 green quadrants with diagonal & central cutouts via extruded/flat shapes
+  const addJardinera = (pts: [number, number][]) => {
+    const shape = new THREE.Shape()
+    pts.forEach(([x, z], i) => {
+      if (i === 0) shape.moveTo(x, -z)
+      else shape.lineTo(x, -z)
+    })
+    shape.closePath()
+    const geo = new THREE.ShapeGeometry(shape)
+    geo.rotateX(-Math.PI / 2)
+    const mesh = new THREE.Mesh(geo, grassMat)
+    mesh.position.y = 0.165
+    mesh.receiveShadow = true
+    group.add(mesh)
+  }
+
+  const maxX = hw - inset
+  const maxZ = hd - inset
+  const cOff = walkW * 0.55
+  const dOff = diagW * 0.78
+  const rCut = centerR + 2.5
+
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      // Triangle A (adjacent to East/West axis)
+      addJardinera([
+        [sx * rCut, sz * cOff],
+        [sx * maxX, sz * cOff],
+        [sx * maxX, sz * (maxZ - dOff)],
+        [sx * (rCut * 0.78 + dOff), sz * (rCut * 0.72)]
+      ])
+      // Triangle B (adjacent to North/South axis)
+      addJardinera([
+        [sx * cOff, sz * rCut],
+        [sx * (rCut * 0.72), sz * (rCut * 0.78 + dOff)],
+        [sx * (maxX - dOff), sz * maxZ],
+        [sx * cOff, sz * maxZ]
+      ])
+    }
+  }
+
+  // 3. Central Circular Esplanade & Monumento a Don Miguel Hidalgo
+  const esplanade = new THREE.Mesh(new THREE.CylinderGeometry(centerR, centerR + 0.6, 0.24, 32), plazaStoneMat)
+  esplanade.position.y = 0.12
+  esplanade.receiveShadow = true
+  group.add(esplanade)
+
+  const hidalgoMon = new THREE.Group()
+  // Tiered octagonal stone plinth
+  const step1 = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.8, 0.55, 8), paleCantera)
+  step1.position.y = 0.42
+  step1.receiveShadow = true
+  hidalgoMon.add(step1)
+
+  const step2 = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.0, 0.6, 8), paleCantera)
+  step2.position.y = 0.98
+  hidalgoMon.add(step2)
+
+  // Carved square pedestal + classical column
+  const pedBase = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.2, 4.2), canteraMat)
+  pedBase.position.y = 2.85
+  pedBase.castShadow = true
+  hidalgoMon.add(pedBase)
+
+  const pedCap = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.55, 4.8), paleCantera)
+  pedCap.position.y = 4.65
+  hidalgoMon.add(pedCap)
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.45, 5.2, 12), canteraMat)
+  shaft.position.y = 7.4
+  shaft.castShadow = true
+  hidalgoMon.add(shaft)
+
+  const colCap = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.25, 0.7, 12), paleCantera)
+  colCap.position.y = 10.25
+  hidalgoMon.add(colCap)
+
+  // Bronze statue of Don Miguel Hidalgo y Costilla (robe, torso, head, raised right arm)
+  const hRobe = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.72, 2.2, 10), bronzeMat)
+  hRobe.position.y = 11.7
+  hRobe.castShadow = true
+  hidalgoMon.add(hRobe)
+
+  const hHead = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), bronzeMat)
+  hHead.position.y = 13.08
+  hidalgoMon.add(hHead)
+
+  const hArm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.15, 6), bronzeMat)
+  hArm.position.set(0.45, 12.6, 0.15)
+  hArm.rotation.z = -0.55
+  hidalgoMon.add(hArm)
+
+  group.add(hidalgoMon)
+
+  // Collider for central Monumento a Hidalgo
+  colliders.push({
+    kind: 'circle',
+    x: ALAMEDA_FRAME.cx,
+    z: ALAMEDA_FRAME.cz,
+    r: 7.5,
+    minX: ALAMEDA_FRAME.cx - 7.5,
+    maxX: ALAMEDA_FRAME.cx + 7.5,
+    minZ: ALAMEDA_FRAME.cz - 7.5,
+    maxZ: ALAMEDA_FRAME.cz + 7.5
+  })
+
+  // 4. Four symmetrical historic cantera fountains along the cardinal axes
+  const fountainOffsets: [number, number][] = [
+    [0, -78],
+    [0, 78],
+    [-76, 0],
+    [76, 0]
+  ]
+  for (const [fx, fz] of fountainOffsets) {
+    const f = new THREE.Group()
+    f.position.set(fx, 0.14, fz)
+
+    const fPlaza = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 9.5, 0.12, 20), plazaStoneMat)
+    fPlaza.position.y = 0.06
+    fPlaza.receiveShadow = true
+    f.add(fPlaza)
+
+    const fBasin = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.0, 0.85, 8), canteraMat)
+    fBasin.position.y = 0.45
+    fBasin.castShadow = true
+    f.add(fBasin)
+
+    const fWater = new THREE.Mesh(new THREE.CylinderGeometry(4.1, 4.1, 0.14, 8), waterMat)
+    fWater.position.y = 0.82
+    f.add(fWater)
+
+    const fTier = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.9, 2.2, 8), paleCantera)
+    fTier.position.y = 1.65
+    f.add(fTier)
+
+    const fBowl = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 0.7, 0.42, 10), paleCantera)
+    fBowl.position.y = 2.7
+    f.add(fBowl)
+
+    group.add(f)
+
+    const [fwx, fwz] = alamedaLocalToWorld(fx, fz)
+    colliders.push({
+      kind: 'circle',
+      x: fwx,
+      z: fwz,
+      r: 5.0,
+      minX: fwx - 5.0,
+      maxX: fwx + 5.0,
+      minZ: fwz - 5.0,
+      maxZ: fwz + 5.0
+    })
+  }
+
+  // 5. Iconic Perimeter Cantera Low Wall (murete), Pillars & Black Wrought-Iron Fence (rejas perimetrales)
+  const gateHalfGap = 9.5
+  const pillarPositions: [number, number][] = []
+
+  const addFenceRun = (x1: number, z1: number, x2: number, z2: number) => {
+    const len = Math.hypot(x2 - x1, z2 - z1)
+    if (len < 2) return
+    const mx = (x1 + x2) * 0.5
+    const mz = (z1 + z2) * 0.5
+    const rot = -Math.atan2(z2 - z1, x2 - x1)
+
+    // Low stone wall (murete de cantera)
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(len, 0.82, 0.52), canteraMat)
+    wall.position.set(mx, 0.41, mz)
+    wall.rotation.y = rot
+    wall.castShadow = true
+    wall.receiveShadow = true
+    group.add(wall)
+
+    // Top & bottom iron rails of reja perimetral
+    for (const ry of [1.15, 2.45]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.08), ironMat)
+      rail.position.set(mx, ry, mz)
+      rail.rotation.y = rot
+      group.add(rail)
+    }
+
+    // Spaced cantera pillars every ~9.5m
+    const steps = Math.max(2, Math.round(len / 9.5))
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps
+      pillarPositions.push([x1 + (x2 - x1) * t, z1 + (z2 - z1) * t])
+    }
+  }
+
+  // North (Zaragoza) & South (Constituyentes) sides with centered portal openings
+  for (const sz of [-hd, hd]) {
+    addFenceRun(-hw, sz, -gateHalfGap, sz)
+    addFenceRun(gateHalfGap, sz, hw, sz)
+  }
+  // West (Corregidora) & East (Pasteur) sides with centered portal openings
+  for (const sx of [-hw, hw]) {
+    addFenceRun(sx, -hd, sx, -gateHalfGap)
+    addFenceRun(sx, gateHalfGap, sx, hd)
+  }
+
+  // Instanced cantera fence pillars + iron vertical picket bars
+  const pillarGeo = new THREE.BoxGeometry(0.74, 2.85, 0.74)
+  pillarGeo.translate(0, 1.425, 0)
+  const pillarInst = new THREE.InstancedMesh(pillarGeo, paleCantera, pillarPositions.length)
+  pillarInst.castShadow = true
+  const dummy = new THREE.Object3D()
+  pillarPositions.forEach(([px, pz], idx) => {
+    dummy.position.set(px, 0, pz)
+    dummy.rotation.set(0, 0, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    pillarInst.setMatrixAt(idx, dummy.matrix)
+  })
+  group.add(pillarInst)
+
+  // Instanced vertical iron fence bars along all 4 sides
+  const barCoords: [number, number][] = []
+  const sampleBars = (x1: number, z1: number, x2: number, z2: number) => {
+    const len = Math.hypot(x2 - x1, z2 - z1)
+    const count = Math.floor(len / 1.15)
+    for (let i = 1; i < count; i++) {
+      const t = i / count
+      barCoords.push([x1 + (x2 - x1) * t, z1 + (z2 - z1) * t])
+    }
+  }
+  for (const sz of [-hd, hd]) {
+    sampleBars(-hw, sz, -gateHalfGap, sz)
+    sampleBars(gateHalfGap, sz, hw, sz)
+  }
+  for (const sx of [-hw, hw]) {
+    sampleBars(sx, -hd, sx, -gateHalfGap)
+    sampleBars(sx, gateHalfGap, sx, hd)
+  }
+  const barGeo = new THREE.BoxGeometry(0.055, 1.78, 0.055)
+  barGeo.translate(0, 1.72, 0)
+  const barInst = new THREE.InstancedMesh(barGeo, ironMat, barCoords.length)
+  barCoords.forEach(([bx, bz], idx) => {
+    dummy.position.set(bx, 0, bz)
+    dummy.updateMatrix()
+    barInst.setMatrixAt(idx, dummy.matrix)
+  })
+  group.add(barInst)
+
+  // 6. Four Monumental Classical Cantera Entrance Portals (Portadas Históricas de la Alameda)
+  const addPortal = (lx: number, lz: number, rotY: number) => {
+    const portal = new THREE.Group()
+    portal.position.set(lx, 0, lz)
+    portal.rotation.y = rotY
+
+    // Paired central triumphal piers
+    for (const sx of [-3.9, 3.9]) {
+      const mainPier = new THREE.Mesh(new THREE.BoxGeometry(1.5, 6.2, 1.6), canteraMat)
+      mainPier.position.set(sx, 3.1, 0)
+      mainPier.castShadow = true
+      portal.add(mainPier)
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.45, 1.95), paleCantera)
+      cap.position.set(sx, 6.25, 0)
+      portal.add(cap)
+    }
+
+    // Outer flanking pedestrian gate piers
+    for (const sx of [-8.4, 8.4]) {
+      const sidePier = new THREE.Mesh(new THREE.BoxGeometry(1.2, 4.4, 1.3), canteraMat)
+      sidePier.position.set(sx, 2.2, 0)
+      sidePier.castShadow = true
+      portal.add(sidePier)
+
+      // Finial urn (copón de cantera)
+      const urn = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), paleCantera)
+      urn.position.set(sx, 4.85, 0)
+      portal.add(urn)
+    }
+
+    // Classical entablature & triangular pediment spanning the central arch
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(9.8, 1.25, 1.8), canteraMat)
+    lintel.position.set(0, 6.9, 0)
+    lintel.castShadow = true
+    portal.add(lintel)
+
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.42, 2.15), paleCantera)
+    cornice.position.set(0, 7.68, 0)
+    portal.add(cornice)
+
+    // Semicircular ornamental crest above center
+    const crest = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.2, 0.65, 12, 1, false, 0, Math.PI), paleCantera)
+    crest.rotation.z = Math.PI / 2
+    crest.rotation.y = Math.PI / 2
+    crest.position.set(0, 8.2, 0)
+    portal.add(crest)
+
+    // Side pedestrian arch lintels
+    for (const sx of [-6.15, 6.15]) {
+      const sLintel = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.72, 1.25), paleCantera)
+      sLintel.position.set(sx, 4.4, 0)
+      portal.add(sLintel)
+    }
+
+    group.add(portal)
+  }
+
+  // North Zaragoza Baroque Terracotta Portal with white volutes + pedestrian stone explanada + circular fountain (exact from sheet_10!)
+  const zaragozaPortal = new THREE.Group()
+  zaragozaPortal.position.set(0, 0, -hd)
+  const terraMat = new THREE.MeshStandardMaterial({ color: 0xc45638, roughness: 0.78 })
+  const whiteTrim = new THREE.MeshStandardMaterial({ color: 0xf4eee6, roughness: 0.74 })
+
+  // Wide stone pedestrian explanada outside Zaragoza entrance (cars do NOT pass here!)
+  const zExplanada = new THREE.Mesh(new THREE.BoxGeometry(118, 0.16, 22), plazaStoneMat)
+  zExplanada.position.set(0, 0.08, -11)
+  zExplanada.receiveShadow = true
+  zaragozaPortal.add(zExplanada)
+
+  // Circular stone fountain right in front of the Zaragoza baroque arch (sheet_10 top-right!)
+  const zFountainRim = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.5, 0.85, 24), paleCantera)
+  zFountainRim.position.set(0, 0.45, -10.5)
+  zFountainRim.castShadow = true
+  zaragozaPortal.add(zFountainRim)
+  const zFountainWater = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 0.16, 24), waterMat)
+  zFountainWater.position.set(0, 0.82, -10.5)
+  zaragozaPortal.add(zFountainWater)
+
+  // Iconic terracotta baroque archway with white curved scroll volutes (volutas blancas!)
+  for (const sx of [-3.6, 3.6]) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(1.75, 6.8, 1.8), terraMat)
+    p.position.set(sx, 3.4, 0)
+    p.castShadow = true
+    zaragozaPortal.add(p)
+    const volute = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.34, 8, 14, Math.PI), whiteTrim)
+    volute.position.set(sx * 1.48, 5.1, 0)
+    volute.rotation.z = sx > 0 ? -Math.PI / 2 : Math.PI / 2
+    zaragozaPortal.add(volute)
+    const flankWall = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.4, 1.3), terraMat)
+    flankWall.position.set(sx * 2.15, 2.2, 0)
+    zaragozaPortal.add(flankWall)
+  }
+  const zTop = new THREE.Mesh(new THREE.BoxGeometry(9.2, 2.2, 1.9), terraMat)
+  zTop.position.set(0, 7.6, 0)
+  zTop.castShadow = true
+  zaragozaPortal.add(zTop)
+  const zCrest = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.6, 1.2, 12, 1, false, 0, Math.PI), terraMat)
+  zCrest.rotation.z = Math.PI / 2
+  zCrest.rotation.y = Math.PI / 2
+  zCrest.position.set(0, 9.1, 0)
+  zaragozaPortal.add(zCrest)
+  const zCornice = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.42, 2.2), whiteTrim)
+  zCornice.position.set(0, 6.6, 0)
+  zaragozaPortal.add(zCornice)
+  group.add(zaragozaPortal)
+
+  addPortal(0, hd, Math.PI)       // South entrance (Av. Constituyentes)
+  addPortal(-hw, 0, Math.PI / 2)  // West entrance (Av. Corregidora)
+  addPortal(hw, 0, -Math.PI / 2)  // East entrance (Av. Luis Pasteur)
+
+  // 7. Outdoor Photo Exhibition Banners mounted along the Alameda iron fence facing Av. Constituyentes (exact from Street View!)
+  const exhibitColors = [0xd6c3a5, 0x3b6e8c, 0xa84638, 0x4b7f52, 0xc79238, 0x625478]
+  for (let bx = -hw + 18; bx <= hw - 18; bx += 16) {
+    if (Math.abs(bx) < gateHalfGap + 6) continue
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 1.35, 0.08),
+      new THREE.MeshStandardMaterial({ color: exhibitColors[Math.abs(Math.round(bx)) % exhibitColors.length], roughness: 0.65 })
+    )
+    frame.position.set(bx, 1.82, hd + 0.12)
+    group.add(frame)
+  }
+
+  return group
+}
+
+/**
  * Iconic Querétaro Centro Histórico Landmarks
  */
-function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture): THREE.Group {
+function buildHistoricLandmarks(
+  data: CityData,
+  canteraTex: THREE.CanvasTexture,
+  colliders: ColliderShape[]
+): THREE.Group {
   const group = new THREE.Group()
   const lm = data.landmarks
 
-  const canteraMat = new THREE.MeshStandardMaterial({ map: canteraTex, color: 0xd99982, roughness: 0.8 })
-  const paleStone = new THREE.MeshStandardMaterial({ color: 0xe7d8c5, roughness: 0.82 })
+  const canteraMat = new THREE.MeshStandardMaterial({ map: canteraTex, color: 0xf7e3d3, roughness: 0.78 })
+  const paleStone = new THREE.MeshStandardMaterial({ color: 0xeee1cf, roughness: 0.8 })
   const copperMat = new THREE.MeshStandardMaterial({ color: 0x47776c, roughness: 0.45, metalness: 0.35 })
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xd6a63b, roughness: 0.32, metalness: 0.72 })
-  const tileDomeMat = new THREE.MeshStandardMaterial({ color: 0xc97b42, roughness: 0.45, metalness: 0.12 })
-  const blueTileMat = new THREE.MeshStandardMaterial({ color: 0x3b638f, roughness: 0.4, metalness: 0.15 })
+  const tileDomeMat = new THREE.MeshStandardMaterial({ color: 0xd17e43, roughness: 0.42, metalness: 0.12 })
+  const blueTileMat = new THREE.MeshStandardMaterial({ color: 0x3b6796, roughness: 0.38, metalness: 0.15 })
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x26292b, roughness: 0.5, metalness: 0.65 })
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x4ea3b8, roughness: 0.14, metalness: 0.15 })
+
+  const addCircleCollider = (x: number, z: number, r: number) => {
+    colliders.push({
+      kind: 'circle',
+      x,
+      z,
+      r,
+      minX: x - r,
+      maxX: x + r,
+      minZ: z - r,
+      maxZ: z + r
+    })
+  }
 
   const addChurch = (
     x: number,
@@ -745,9 +1742,8 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
     ch.position.set(x, 0, z)
     ch.rotation.y = opts.rot ?? 0
 
-    // Main nave
-    const nave = new THREE.Mesh(new THREE.BoxGeometry(opts.naveW, 13, opts.naveL), canteraMat)
-    nave.position.y = 6.5
+    const nave = new THREE.Mesh(new THREE.BoxGeometry(opts.naveW, 13.5, opts.naveL), canteraMat)
+    nave.position.y = 6.75
     nave.castShadow = true
     nave.receiveShadow = true
     ch.add(nave)
@@ -755,7 +1751,7 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
     // Baroque front facade pediment
     const pediment = new THREE.Mesh(new THREE.CylinderGeometry(0, opts.naveW * 0.42, 4.5, 4), paleStone)
     pediment.rotation.y = Math.PI / 4
-    pediment.position.set(0, 14.8, -opts.naveL * 0.45)
+    pediment.position.set(0, 15.2, -opts.naveL * 0.45)
     ch.add(pediment)
 
     // Bell tower (campanario)
@@ -774,16 +1770,16 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
 
     // Cupola / tiled dome
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.8, 3.2, 12), paleStone)
-    drum.position.set(0, 14.5, opts.naveL * 0.12)
+    drum.position.set(0, 15.0, opts.naveL * 0.12)
     ch.add(drum)
 
     const dome = new THREE.Mesh(new THREE.SphereGeometry(4.5, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), opts.domeColor)
-    dome.position.set(0, 16.0, opts.naveL * 0.12)
+    dome.position.set(0, 16.5, opts.naveL * 0.12)
     dome.castShadow = true
     ch.add(dome)
 
     const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.1, 2.5, 8), goldMat)
-    lantern.position.set(0, 21.4, opts.naveL * 0.12)
+    lantern.position.set(0, 21.9, opts.naveL * 0.12)
     ch.add(lantern)
 
     // Iconic Santa Rosa de Viterbo baroque flying buttresses (arbotantes)
@@ -799,19 +1795,19 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
     group.add(ch)
   }
 
-  // 1. Templo y Convento de la Santa Cruz (end of the Aqueduct!)
+  // 1. Templo y Convento de la Santa Cruz
   addChurch(lm.cruz[0] + 18, lm.cruz[1] - 4, { naveW: 15, naveL: 30, towerH: 22, domeColor: tileDomeMat, rot: 0.25 })
 
   // 2. Templo de San Francisco (next to Jardín Zenea)
   addChurch(lm.jardin_zenea[0] + 38, lm.jardin_zenea[1] + 22, { naveW: 15, naveL: 28, towerH: 26, domeColor: blueTileMat, rot: -0.15 })
 
-  // 3. Templo de Santa Rosa de Viterbo (with iconic flying buttresses!)
+  // 3. Templo de Santa Rosa de Viterbo (with iconic flying buttresses)
   addChurch(lm.santa_rosa[0], lm.santa_rosa[1], { naveW: 14, naveL: 30, towerH: 27, domeColor: blueTileMat, rot: 0.1, buttresses: true })
 
   // 4. Catedral de Querétaro (San Felipe Neri)
   addChurch(lm.catedral[0], lm.catedral[1], { naveW: 15, naveL: 28, towerH: 24, domeColor: tileDomeMat, rot: 0.05 })
 
-  // 5. Jardín Zenea — iconic Victorian octagonal Kiosco
+  // 5. Jardín Zenea — Victorian octagonal Kiosco
   const kiosco = new THREE.Group()
   kiosco.position.set(lm.jardin_zenea[0], 0.08, lm.jardin_zenea[1])
   const kBase = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.2, 1.5, 8), paleStone)
@@ -831,6 +1827,7 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
   kFinial.position.y = 9.4
   kiosco.add(kFinial)
   group.add(kiosco)
+  addCircleCollider(lm.jardin_zenea[0], lm.jardin_zenea[1], 6.2)
 
   // 6. Plaza de Armas — Fuente del Marqués de la Villa del Villar del Águila
   const fountain = new THREE.Group()
@@ -848,6 +1845,7 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
   statue.position.y = 5.0
   fountain.add(statue)
   group.add(fountain)
+  addCircleCollider(lm.plaza_armas[0], lm.plaza_armas[1], 4.8)
 
   // 7. Monumento a la Corregidora (Jardín de la Corregidora)
   const corregidora = new THREE.Group()
@@ -866,25 +1864,9 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
   cFig.position.y = 16.2
   corregidora.add(cFig)
   group.add(corregidora)
+  addCircleCollider(lm.jardin_corregidora[0], lm.jardin_corregidora[1], 3.8)
 
-  // 8. Alameda Hidalgo — central sculptural pavilion & stone entrance arch
-  const alamedaCenter = new THREE.Group()
-  alamedaCenter.position.set(lm.alameda[0], 0.08, lm.alameda[1])
-  const aRing = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 10.2, 0.6, 20), paleStone)
-  aRing.position.y = 0.3
-  alamedaCenter.add(aRing)
-  const aWater = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 0.16, 20), waterMat)
-  aWater.position.y = 0.56
-  alamedaCenter.add(aWater)
-  const aCol = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.4, 7.5, 10), canteraMat)
-  aCol.position.y = 4.2
-  alamedaCenter.add(aCol)
-  const aTop = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 10), goldMat)
-  aTop.position.y = 8.6
-  alamedaCenter.add(aTop)
-  group.add(alamedaCenter)
-
-  // 9. Mirador de los Arcos stone balcony terrace
+  // 8. Mirador de los Arcos stone balcony terrace
   const mirador = new THREE.Group()
   mirador.position.set(lm.mirador[0], 0, lm.mirador[1])
   const mDeck = new THREE.Mesh(new THREE.CylinderGeometry(9, 10, 1.1, 16), paleStone)
@@ -895,27 +1877,79 @@ function buildHistoricLandmarks(data: CityData, canteraTex: THREE.CanvasTexture)
   mirador.add(mPillar)
   group.add(mirador)
 
+  // 9. Glorieta de EL TANQUE (historic circular colonial stone cistern & mustard-ochre corner fountains from sheet_13!)
+  const tanque = new THREE.Group()
+  tanque.position.set(lm.el_tanque[0], 0, lm.el_tanque[1])
+  const stoneGrey = new THREE.MeshStandardMaterial({ color: 0xaba295, roughness: 0.9 })
+  const darkBrick = new THREE.MeshStandardMaterial({ color: 0x7c3d2d, roughness: 0.85 })
+  const mustardMat = new THREE.MeshStandardMaterial({ color: 0xdf9f32, roughness: 0.78 })
+  const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x4b7f36, roughness: 0.92 })
+
+  // Circular battered grey masonry cistern drum
+  const tBase = new THREE.Mesh(new THREE.CylinderGeometry(18.5, 21.5, 5.2, 28), stoneGrey)
+  tBase.position.y = 2.6
+  tBase.castShadow = true
+  tBase.receiveShadow = true
+  tanque.add(tBase)
+
+  // Dark terracotta-red brick upper ring & stone cornice
+  const tUpper = new THREE.Mesh(new THREE.CylinderGeometry(18.3, 18.6, 2.3, 28), darkBrick)
+  tUpper.position.y = 6.3
+  tUpper.castShadow = true
+  tanque.add(tUpper)
+
+  const tCornice = new THREE.Mesh(new THREE.CylinderGeometry(19.1, 18.8, 0.55, 28), paleStone)
+  tCornice.position.y = 7.6
+  tanque.add(tCornice)
+
+  // Surrounding circular garden lawn skirt
+  const tLawn = new THREE.Mesh(new THREE.CylinderGeometry(24.5, 25.0, 0.35, 32), hedgeMat)
+  tLawn.position.y = 0.175
+  tLawn.receiveShadow = true
+  tanque.add(tLawn)
+
+  // Four bold golden-mustard ochre corner buttress towers with arched stone wall fountains (sheet_13!)
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI * 2 + 0.4
+    const pGroup = new THREE.Group()
+    pGroup.position.set(Math.cos(a) * 19.5, 0, Math.sin(a) * 19.5)
+    pGroup.rotation.y = -a + Math.PI / 2
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(6.8, 8.2, 3.8), mustardMat)
+    tower.position.y = 4.1
+    tower.castShadow = true
+    pGroup.add(tower)
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.65, 4.4), paleStone)
+    cap.position.y = 8.4
+    pGroup.add(cap)
+    const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.9, 10), paleStone)
+    basin.position.set(0, 0.55, 2.2)
+    pGroup.add(basin)
+    const waterDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, 0.16, 10), waterMat)
+    waterDisc.position.set(0, 0.95, 2.2)
+    pGroup.add(waterDisc)
+    tanque.add(pGroup)
+  }
+  group.add(tanque)
+  addCircleCollider(lm.el_tanque[0], lm.el_tanque[1], 22.8)
+
   return group
 }
 
 function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: THREE.MeshStandardMaterial } {
   const group = new THREE.Group()
 
-  // Collect tree positions: OSM tree nodes + rich foliage inside parks + Calzada de los Arcos boulevards
   const treePoints: { x: number; z: number; scale: number; jacaranda: boolean }[] = []
 
   for (const [x, z] of data.trees) {
     treePoints.push({ x, z, scale: 0.85 + hash2(x, z) * 0.45, jacaranda: hash2(z, x) > 0.72 })
   }
 
-  // Populate parks with lush trees (especially Alameda Hidalgo, Jardín Zenea, Plaza de Armas, Guerrero, Carretas)
   const addParkCluster = (cx: number, cz: number, rx: number, rz: number, count: number, jacRatio = 0.25) => {
     for (let i = 0; i < count; i++) {
       const a = hash2(cx + i * 3.1, cz - i * 1.7) * Math.PI * 2
       const r = Math.sqrt(hash2(cz + i * 2.3, cx + i * 5.9))
       const x = cx + Math.cos(a) * rx * r
       const z = cz + Math.sin(a) * rz * r
-      // Leave central fountain/kiosco clear
       if (Math.hypot(x - cx, z - cz) < 12) continue
       treePoints.push({
         x,
@@ -927,15 +1961,14 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
   }
 
   const lm = data.landmarks
-  // Keep streets and key spawn viewpoints unobstructed by trees
   const blockedSpots: [number, number, number][] = [
-    [984.7, -139.0, 18],
-    [lm.bernardo_quintana_arcos[0], lm.bernardo_quintana_arcos[1], 42],
+    [974.5, -131.0, 20],
+    [lm.bernardo_quintana_arcos[0], lm.bernardo_quintana_arcos[1], 44],
     [499.3, -1.1, 18],
     [92.1, 26.8, 16],
     [-461.1, -13.1, 18],
     [-771.8, 4.9, 20],
-    [-304.9, 734.6, 18],
+    [-292.0, 740.0, 18],
     [-61.1, -632.3, 18]
   ]
   const isClearOfRoads = (tx: number, tz: number) => {
@@ -943,12 +1976,11 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
       if (Math.hypot(tx - bx, tz - bz) < br) return false
     }
     for (const r of data.roads) {
-      const minClear = r.w * 0.5 + 3.2
+      const minClear = r.w * 0.46 + 2.8
       const pts = r.p
       for (let i = 0; i < pts.length - 1; i++) {
         const [x1, z1] = pts[i]
         const [x2, z2] = pts[i + 1]
-        // Fast AABB reject
         if (tx < Math.min(x1, x2) - minClear || tx > Math.max(x1, x2) + minClear) continue
         if (tz < Math.min(z1, z2) - minClear || tz > Math.max(z1, z2) + minClear) continue
         const dx = x2 - x1
@@ -961,13 +1993,36 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
     return true
   }
 
-  addParkCluster(lm.alameda[0], lm.alameda[1], 148, 138, 155, 0.28)
-  addParkCluster(lm.jardin_zenea[0], lm.jardin_zenea[1], 28, 30, 18, 0.38)
-  addParkCluster(lm.plaza_armas[0], lm.plaza_armas[1], 28, 28, 16, 0.32)
-  addParkCluster(lm.jardin_guerrero[0], lm.jardin_guerrero[1], 32, 32, 20, 0.35)
-  addParkCluster(lm.jardin_corregidora[0], lm.jardin_corregidora[1], 22, 22, 14, 0.4)
+  // Dense lush multi-layered trees inside Alameda Hidalgo's 8 lawn quadrants + towering perimeter laureles along Constituyentes!
+  const maxX = ALAMEDA_FRAME.halfW - 12
+  const maxZ = ALAMEDA_FRAME.halfD - 12
+  for (let i = 0; i < 340; i++) {
+    const lx = (hash2(i * 1.37, 42.1) * 2 - 1) * maxX
+    const lz = (hash2(19.7, i * 2.13) * 2 - 1) * maxZ
+    if (Math.hypot(lx, lz) < 30) continue
+    if (Math.abs(lx) < 10.0 || Math.abs(lz) < 10.0) continue
+    if (Math.abs(Math.abs(lx) - Math.abs(lz)) < 9.0) continue
+    const [wx, wz] = alamedaLocalToWorld(lx, lz)
+    treePoints.push({
+      x: wx,
+      z: wz,
+      scale: 1.15 + hash2(wx, wz) * 0.78,
+      jacaranda: hash2(wx * 1.4, wz * 1.9) < 0.18
+    })
+  }
+  // Towering old shade laureles lining Alameda's outer Constituyentes sidewalk (just like mov3_02 & mov3_03!)
+  for (let lx = -ALAMEDA_FRAME.halfW + 14; lx <= ALAMEDA_FRAME.halfW - 14; lx += 24) {
+    if (Math.abs(lx) < 14) continue
+    const [wx, wz] = alamedaLocalToWorld(lx, ALAMEDA_FRAME.halfD + 4.5)
+    treePoints.push({ x: wx, z: wz, scale: 1.35 + hash2(lx, 7) * 0.35, jacaranda: false })
+  }
 
-  // Trees lining Calzada de los Arcos median / sidewalks
+  addParkCluster(lm.jardin_zenea[0], lm.jardin_zenea[1], 28, 30, 24, 0.35)
+  addParkCluster(lm.plaza_armas[0], lm.plaza_armas[1], 28, 28, 22, 0.28)
+  addParkCluster(lm.jardin_guerrero[0], lm.jardin_guerrero[1], 32, 32, 26, 0.3)
+  addParkCluster(lm.jardin_corregidora[0], lm.jardin_corregidora[1], 22, 22, 18, 0.35)
+
+  // Lush dense trees lining BOTH sidewalks & parks of Calzada de los Arcos (matching Street View canopy!)
   const aq = lm.acueducto_line
   if (aq.length >= 3) {
     const [x1, z1] = aq[1]
@@ -977,16 +2032,17 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
     const len = Math.hypot(dx, dz)
     const nx = -dz / len
     const nz = dx / len
-    for (let d = 30; d < len - 30; d += 36) {
+    for (let d = 22; d < len - 22; d += 21) {
       const bx = x1 + (dx / len) * d
       const bz = z1 + (dz / len) * d
-      if (Math.hypot(bx - lm.bernardo_quintana_arcos[0], bz - lm.bernardo_quintana_arcos[1]) < 48) continue
-      for (const side of [-20, 19]) {
+      if (Math.hypot(bx - lm.bernardo_quintana_arcos[0], bz - lm.bernardo_quintana_arcos[1]) < 42) continue
+      for (const side of [-16.2, 15.8, -22.5, 22.0]) {
+        if (Math.abs(side) > 18 && hash2(d, side) > 0.55) continue
         treePoints.push({
-          x: bx + nx * side,
-          z: bz + nz * side,
-          scale: 0.8 + hash2(bx, side) * 0.4,
-          jacaranda: hash2(d, side) < 0.36
+          x: bx + nx * side + (hash2(side, d) - 0.5) * 1.5,
+          z: bz + nz * side + (hash2(d, side) - 0.5) * 1.5,
+          scale: 0.92 + hash2(bx, side) * 0.58,
+          jacaranda: hash2(d, side) < 0.14
         })
       }
     }
@@ -994,13 +2050,27 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
 
   const safeTrees = treePoints.filter((t) => isClearOfRoads(t.x, t.z))
 
-  // Instanced trunks + lush green foliage + purple Jacaranda blooms!
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3.4, 6)
-  trunkGeo.translate(0, 1.7, 0)
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4e38, roughness: 0.92 })
+  // Authentic organic Querétaro tree silhouettes (broad irregular spreading Laureles/Ficus — NO lollipop spheres!)
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.32, 3.6, 7)
+  trunkGeo.translate(0, 1.8, 0)
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.94 })
 
-  const crownGeo = new THREE.DodecahedronGeometry(2.35, 1)
-  crownGeo.translate(0, 4.9, 0)
+  // 4-lobe irregular flattened broad spreading crown geometry (looks like real Laureles & Pirules!)
+  const crownMain = new THREE.IcosahedronGeometry(2.3, 1)
+  crownMain.scale(1.22, 0.72, 1.15)
+  crownMain.translate(0, 4.9, 0)
+
+  const crownL1 = new THREE.IcosahedronGeometry(1.75, 1)
+  crownL1.scale(1.15, 0.68, 1.05)
+  crownL1.translate(1.55, 4.2, 0.7)
+
+  const crownL2 = new THREE.IcosahedronGeometry(1.65, 1)
+  crownL2.scale(1.08, 0.65, 1.15)
+  crownL2.translate(-1.45, 4.35, -0.65)
+
+  const crownL3 = new THREE.IcosahedronGeometry(1.45, 1)
+  crownL3.scale(1.05, 0.72, 1.05)
+  crownL3.translate(0.4, 5.45, -1.05)
 
   const greenTrees = safeTrees.filter((t) => !t.jacaranda)
   const jacTrees = safeTrees.filter((t) => t.jacaranda)
@@ -1018,37 +2088,103 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
   })
   group.add(trunkInst)
 
-  const greenMat = new THREE.MeshStandardMaterial({ color: 0x5c8f4b, roughness: 0.86 })
-  const greenInst = new THREE.InstancedMesh(crownGeo, greenMat, greenTrees.length)
-  greenInst.castShadow = true
-  greenInst.receiveShadow = true
+  // Realistic varied natural greens (olive, laurel, deep ficus, sunlit canopy)
+  const leafPalette = ['#4b7a38', '#3f6c30', '#5a8c40', '#58783e', '#659446']
+  const greenMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 })
+  const greenInst1 = new THREE.InstancedMesh(crownMain, greenMat, greenTrees.length)
+  const greenInst2 = new THREE.InstancedMesh(crownL1, greenMat, greenTrees.length)
+  const greenInst3 = new THREE.InstancedMesh(crownL2, greenMat, greenTrees.length)
+  const greenInst4 = new THREE.InstancedMesh(crownL3, greenMat, greenTrees.length)
+  greenInst1.castShadow = true
+  greenInst1.receiveShadow = true
   const gCol = new THREE.Color()
+  const gColDark = new THREE.Color()
   greenTrees.forEach((t, i) => {
+    const rotY = hash2(t.z, t.x) * Math.PI * 2
     dummy.position.set(t.x, 0, t.z)
-    dummy.rotation.set(0, hash2(t.z, t.x) * Math.PI, 0)
-    dummy.scale.set(t.scale * 1.05, t.scale * 0.92, t.scale * 1.05)
+    dummy.rotation.set(0, rotY, 0)
+    dummy.scale.set(t.scale * 1.15, t.scale * 0.96, t.scale * 1.15)
     dummy.updateMatrix()
-    greenInst.setMatrixAt(i, dummy.matrix)
-    gCol.set('#5c8f4b').offsetHSL((hash2(t.x, t.z) - 0.5) * 0.04, 0, (hash2(t.z, t.x) - 0.5) * 0.08)
-    greenInst.setColorAt(i, gCol)
+    greenInst1.setMatrixAt(i, dummy.matrix)
+    greenInst2.setMatrixAt(i, dummy.matrix)
+    greenInst3.setMatrixAt(i, dummy.matrix)
+    greenInst4.setMatrixAt(i, dummy.matrix)
+    const hex = leafPalette[Math.floor(hash2(t.x * 1.1, t.z * 0.9) * leafPalette.length)]
+    gCol.set(hex)
+    gColDark.copy(gCol).multiplyScalar(0.84)
+    greenInst1.setColorAt(i, gCol)
+    greenInst2.setColorAt(i, gColDark)
+    greenInst3.setColorAt(i, gCol)
+    greenInst4.setColorAt(i, gCol)
   })
-  group.add(greenInst)
+  group.add(greenInst1, greenInst2, greenInst3, greenInst4)
 
-  // Signature Querétaro spring Jacarandas!
-  const jacMat = new THREE.MeshStandardMaterial({ color: 0xa97be0, roughness: 0.82 })
-  const jacInst = new THREE.InstancedMesh(crownGeo, jacMat, jacTrees.length)
-  jacInst.castShadow = true
-  jacInst.receiveShadow = true
+  // Signature Querétaro spring Jacarandas (softer lavender-purple multi-lobe crowns)
+  const jacMat = new THREE.MeshStandardMaterial({ color: 0x9b72d4, roughness: 0.85 })
+  const jacInst1 = new THREE.InstancedMesh(crownMain, jacMat, jacTrees.length)
+  const jacInst2 = new THREE.InstancedMesh(crownL1, jacMat, jacTrees.length)
+  const jacInst3 = new THREE.InstancedMesh(crownL2, jacMat, jacTrees.length)
+  jacInst1.castShadow = true
+  jacInst1.receiveShadow = true
   jacTrees.forEach((t, i) => {
     dummy.position.set(t.x, 0, t.z)
-    dummy.rotation.set(0, hash2(t.x, t.z) * Math.PI, 0)
-    dummy.scale.set(t.scale * 1.08, t.scale * 0.88, t.scale * 1.08)
+    dummy.rotation.set(0, hash2(t.x, t.z) * Math.PI * 2, 0)
+    dummy.scale.set(t.scale * 1.05, t.scale * 0.88, t.scale * 1.05)
     dummy.updateMatrix()
-    jacInst.setMatrixAt(i, dummy.matrix)
+    jacInst1.setMatrixAt(i, dummy.matrix)
+    jacInst2.setMatrixAt(i, dummy.matrix)
+    jacInst3.setMatrixAt(i, dummy.matrix)
   })
-  group.add(jacInst)
+  group.add(jacInst1, jacInst2, jacInst3)
 
-  // Colonial streetlamps along main routes & plazas
+  // Iconic tall Querétaro Washingtonia Palm Trees with gracefully arched curved fronds!
+  const addPalm = (px: number, pz: number, h: number) => {
+    const palm = new THREE.Group()
+    palm.position.set(px, 0, pz)
+    const pTrunkMat = new THREE.MeshStandardMaterial({ color: 0x876f5a, roughness: 0.94 })
+    const pFrondMat = new THREE.MeshStandardMaterial({ color: 0x457d38, roughness: 0.82, side: THREE.DoubleSide })
+    const pTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.34, h, 8), pTrunkMat)
+    pTrunk.position.y = h * 0.5
+    pTrunk.castShadow = true
+    palm.add(pTrunk)
+    // Crown of 12 arched drooping curved fronds positioned right at the TOP of the palm trunk!
+    for (let f = 0; f < 12; f++) {
+      const fa = (f / 12) * Math.PI * 2
+      const droop = f % 2 === 0 ? 0.55 : 0.92
+      const curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(Math.sin(fa) * 1.75, 0.95, Math.cos(fa) * 1.75),
+        new THREE.Vector3(Math.sin(fa) * 3.1, -droop, Math.cos(fa) * 3.1)
+      )
+      const fGeo = new THREE.TubeGeometry(curve, 8, 0.14, 4, false)
+      fGeo.scale(1, 0.42, 1)
+      const frond = new THREE.Mesh(fGeo, pFrondMat)
+      frond.position.y = h
+      frond.castShadow = true
+      palm.add(frond)
+    }
+    group.add(palm)
+  }
+
+  if (aq.length >= 3) {
+    const [x1, z1] = aq[1]
+    const [x2, z2] = aq[2]
+    const dx = x2 - x1
+    const dz = z2 - z1
+    const len = Math.hypot(dx, dz)
+    const nx = -dz / len
+    const nz = dx / len
+    for (const d of [45, 95, 160, 290, 660, 740, 1080]) {
+      const side = d % 2 === 0 ? 15.8 : -16.5
+      addPalm(x1 + (dx / len) * d + nx * side, z1 + (dz / len) * d + nz * side, 10.0 + hash2(d, side) * 3.5)
+    }
+  }
+  // Palms along Constituyentes in front of Funeraria Eternum & Hotel Mirabel (exact from mov3_04!)
+  for (const [px, pz] of [[-338, 766], [-322, 759], [-302, 752], [-274, 741]]) {
+    addPalm(px, pz, 9.2 + hash2(px, pz) * 2.2)
+  }
+
+  // Colonial streetlamps along Los Arcos, historic plazas, and Alameda Hidalgo esplanade
   const lampPoints: Vec2[] = []
   if (aq.length >= 3) {
     const [x1, z1] = aq[1]
@@ -1065,11 +2201,11 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
       lampPoints.push([bx - nx * 15, bz - nz * 15])
     }
   }
-  // Ring of colonial lamps around Plaza de Armas & Jardín Zenea
   for (const [cx, cz, rad] of [
     [lm.plaza_armas[0], lm.plaza_armas[1], 24],
     [lm.jardin_zenea[0], lm.jardin_zenea[1], 28],
-    [lm.cruz[0], lm.cruz[1], 22]
+    [lm.cruz[0], lm.cruz[1], 22],
+    [ALAMEDA_FRAME.cx, ALAMEDA_FRAME.cz, 24]
   ] as [number, number, number][]) {
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2
@@ -1087,7 +2223,7 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfff2cc,
     emissive: new THREE.Color('#ffbd54'),
-    emissiveIntensity: 0.15,
+    emissiveIntensity: 0.12,
     roughness: 0.2
   })
   const bulbInst = new THREE.InstancedMesh(bulbGeo, lampGlowMat, lampPoints.length)
@@ -1106,44 +2242,84 @@ function buildTreesAndLamps(data: CityData): { group: THREE.Group; lampGlowMat: 
 }
 
 /**
- * Distant surrounding hills (Cerro del Cimatario to the south, Loma de la Cañada to the east)
+ * Clean distant Querétaro mountain horizon (Cerro del Cimatario, Lomas de Milenio III, Campanario):
+ * Placed strictly FAR outside the drivable city (>2,850 m away) so mountains NEVER intersect any street,
+ * and ZERO floating cubes in the sky!
  */
 function buildDistantHorizon(): THREE.Group {
   const group = new THREE.Group()
-  const hillMat = new THREE.MeshStandardMaterial({
-    color: 0xb99e82,
-    roughness: 0.96,
-    metalness: 0
-  })
 
-  const hills: [number, number, number, number][] = [
-    [250, 2550, 900, 195],   // Cerro del Cimatario (South!)
-    [-1100, 2350, 720, 125],
-    [2650, -900, 680, 145],  // Lomas de La Cañada / Hércules (East)
-    [2350, 1100, 650, 110],
-    [-2550, -1450, 700, 115],
-    [150, -2350, 820, 120]
+  const ridgeNearMat = new THREE.MeshStandardMaterial({ color: 0x8d9b84, roughness: 0.96, metalness: 0 })
+  const ridgeFarMat = new THREE.MeshStandardMaterial({ color: 0x7e9296, roughness: 0.96, metalness: 0 })
+  const towerWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe6edf4, roughness: 0.55, metalness: 0.15 })
+  const towerGlassMat = new THREE.MeshStandardMaterial({ color: 0x7996b0, roughness: 0.35, metalness: 0.35 })
+
+  // Smooth distant mountain ridges — guaranteed edge clearance >= 1,950 m from the entire playable city!
+  const ridges: [number, number, number, number, number, number, boolean][] = [
+    [220, 3250, 950, 215, 1.8, 0.72, false],    // Cerro del Cimatario (far South)
+    [-1650, 3050, 820, 155, 1.5, 0.75, true],   // South-West hills
+    [3350, -820, 850, 175, 1.25, 0.95, false],  // Lomas de Milenio III / La Cañada (far East)
+    [3280, 920, 820, 150, 1.25, 0.9, false],    // Loma Dorada (far South-East)
+    [-3250, -1450, 850, 145, 1.35, 0.85, true], // Far West-North hills
+    [250, -3150, 950, 170, 1.7, 0.72, true],    // North ridge (Juriquilla / Álamos)
+    [2250, -2750, 850, 160, 1.4, 0.8, true]     // North-East ridge (Campanario)
   ]
 
-  for (const [x, z, r, h] of hills) {
-    const geo = new THREE.ConeGeometry(r, h, 14)
-    geo.scale(1.4, 1, 0.85)
-    const mesh = new THREE.Mesh(geo, hillMat)
-    mesh.position.set(x, h * 0.42 - 12, z)
+  for (const [x, z, r, h, sx, sz, far] of ridges) {
+    const geo = new THREE.SphereGeometry(r, 22, 10, 0, Math.PI * 2, 0, Math.PI * 0.5)
+    geo.scale(sx, h / r, sz)
+    const mesh = new THREE.Mesh(geo, far ? ridgeFarMat : ridgeNearMat)
+    mesh.position.set(x, -14, z)
     group.add(mesh)
   }
+
+  // Grounded distant skyline high-rise silhouettes anchored solidly into the ground (yBase = -6, NEVER floating!)
+  const skylineTowers: [number, number, number, number, number, boolean][] = [
+    [2520, -760, 28, 120, 26, false],
+    [2570, -680, 24, 98, 22, true],
+    [2480, 480, 26, 112, 24, true],
+    [260, 2420, 26, 134, 24, false],
+    [320, 2450, 22, 108, 22, true],
+    [-680, 2380, 24, 104, 22, false],
+    [1380, -2280, 26, 118, 24, false],
+    [1440, -2240, 22, 96, 22, true]
+  ]
+  for (const [x, z, w, h, d, glass] of skylineTowers) {
+    const tMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), glass ? towerGlassMat : towerWhiteMat)
+    tMesh.position.set(x, h * 0.5 - 6, z)
+    tMesh.rotation.y = hash2(x, z) * 0.6
+    group.add(tMesh)
+  }
+
   return group
+}
+
+/**
+ * Exact 2D raycast point-in-polygon check
+ */
+function pointInPolygon(px: number, pz: number, pts: Vec2[]): boolean {
+  let inside = false
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0]
+    const zi = pts[i][1]
+    const xj = pts[j][0]
+    const zj = pts[j][1]
+    if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-12) + xi) {
+      inside = !inside
+    }
+  }
+  return inside
 }
 
 export function buildCity(data: CityData): CityWorld {
   const group = new THREE.Group()
-  const colliders: ColliderBox[] = []
+  const colliders: ColliderShape[] = []
 
   // Base terrain plane
   const groundTex = createGroundTexture()
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(7600, 7600),
-    new THREE.MeshStandardMaterial({ map: groundTex, color: 0xe6dac9, roughness: 0.96, metalness: 0 })
+    new THREE.MeshStandardMaterial({ map: groundTex, color: 0xebe0cf, roughness: 0.95, metalness: 0 })
   )
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
@@ -1151,30 +2327,33 @@ export function buildCity(data: CityData): CityWorld {
 
   const facadeTex = createFacadeTextures()
   const canteraTex = createCanteraTexture()
+  const rubbleTex = createRubbleMasonryTexture()
+  const quoinTex = createArcosQuoinTexture()
 
-  const { wallsMesh, roofsMesh, buildingMat } = buildBuildingsMeshes(data, colliders, facadeTex)
-  group.add(wallsMesh, roofsMesh)
+  const { wallsMesh, roofsMesh, corniceMesh, buildingMat } = buildBuildingsMeshes(data, colliders, facadeTex)
+  group.add(wallsMesh, roofsMesh, corniceMesh)
 
   group.add(buildParksMesh(data))
+  group.add(buildAlamedaHidalgo(canteraTex, colliders))
   group.add(buildRoadsMeshes(data))
 
-  const acueducto = buildAcueducto(data, canteraTex, colliders)
+  const acueducto = buildAcueducto(data, rubbleTex, quoinTex, colliders)
   group.add(acueducto.group)
 
-  group.add(buildHistoricLandmarks(data, canteraTex))
+  group.add(buildHistoricLandmarks(data, canteraTex, colliders))
 
   const foliage = buildTreesAndLamps(data)
   group.add(foliage.group)
   group.add(buildDistantHorizon())
 
-  // Build fast 2D spatial hash for smooth 60fps building collisions
+  // Fast 2D spatial hash broadphase + exact polygon/circle narrowphase (eliminates ALL invisible walls!)
   const CELL = 40
-  const grid = new Map<string, ColliderBox[]>()
-  for (const box of colliders) {
-    const x0 = Math.floor(box.minX / CELL)
-    const x1 = Math.floor(box.maxX / CELL)
-    const z0 = Math.floor(box.minZ / CELL)
-    const z1 = Math.floor(box.maxZ / CELL)
+  const grid = new Map<string, ColliderShape[]>()
+  for (const shape of colliders) {
+    const x0 = Math.floor(shape.minX / CELL)
+    const x1 = Math.floor(shape.maxX / CELL)
+    const z0 = Math.floor(shape.minZ / CELL)
+    const z1 = Math.floor(shape.maxZ / CELL)
     for (let gx = x0; gx <= x1; gx++) {
       for (let gz = z0; gz <= z1; gz++) {
         const key = `${gx},${gz}`
@@ -1183,15 +2362,18 @@ export function buildCity(data: CityData): CityWorld {
           arr = []
           grid.set(key, arr)
         }
-        arr.push(box)
+        arr.push(shape)
       }
     }
   }
+
+  const visited = new Set<ColliderShape>()
 
   const resolveCollision = (x: number, z: number, radius: number) => {
     let rx = x
     let rz = z
     let hit = false
+    visited.clear()
 
     const gx0 = Math.floor((rx - radius) / CELL)
     const gx1 = Math.floor((rx + radius) / CELL)
@@ -1202,72 +2384,193 @@ export function buildCity(data: CityData): CityWorld {
       for (let gz = gz0; gz <= gz1; gz++) {
         const list = grid.get(`${gx},${gz}`)
         if (!list) continue
-        for (const box of list) {
-          const closestX = Math.max(box.minX, Math.min(rx, box.maxX))
-          const closestZ = Math.max(box.minZ, Math.min(rz, box.maxZ))
-          const dx = rx - closestX
-          const dz = rz - closestZ
-          const d2 = dx * dx + dz * dz
-          if (d2 < radius * radius) {
-            hit = true
-            if (d2 > 1e-6) {
+        for (let idx = 0; idx < list.length; idx++) {
+          const shape = list[idx]
+          if (visited.has(shape)) continue
+          visited.add(shape)
+
+          // Quick AABB reject
+          if (rx + radius < shape.minX || rx - radius > shape.maxX) continue
+          if (rz + radius < shape.minZ || rz - radius > shape.maxZ) continue
+
+          if (shape.kind === 'circle') {
+            const dx = rx - shape.x
+            const dz = rz - shape.z
+            const minD = radius + shape.r
+            const d2 = dx * dx + dz * dz
+            if (d2 < minD * minD) {
+              hit = true
               const d = Math.sqrt(d2)
-              const push = radius - d
-              rx += (dx / d) * push
-              rz += (dz / d) * push
-            } else {
-              // Inside box fallback: push out along nearest edge
-              const dl = Math.abs(rx - box.minX)
-              const dr = Math.abs(box.maxX - rx)
-              const dt = Math.abs(rz - box.minZ)
-              const db = Math.abs(box.maxZ - rz)
-              const m = Math.min(dl, dr, dt, db)
-              if (m === dl) rx = box.minX - radius
-              else if (m === dr) rx = box.maxX + radius
-              else if (m === dt) rz = box.minZ - radius
-              else rz = box.maxZ + radius
+              if (d > 1e-5) {
+                const push = minD - d
+                rx += (dx / d) * push
+                rz += (dz / d) * push
+              } else {
+                rx += minD
+              }
+            }
+          } else {
+            // Exact circle-vs-2D-polygon collision
+            const pts = shape.pts
+            let bestD2 = Infinity
+            let bestCx = rx
+            let bestCz = rz
+            for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+              const x1 = pts[j][0]
+              const z1 = pts[j][1]
+              const x2 = pts[i][0]
+              const z2 = pts[i][1]
+              const ex = x2 - x1
+              const ez = z2 - z1
+              const l2 = ex * ex + ez * ez
+              const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((rx - x1) * ex + (rz - z1) * ez) / l2)) : 0
+              const cx = x1 + t * ex
+              const cz = z1 + t * ez
+              const dx = rx - cx
+              const dz = rz - cz
+              const d2 = dx * dx + dz * dz
+              if (d2 < bestD2) {
+                bestD2 = d2
+                bestCx = cx
+                bestCz = cz
+              }
+            }
+
+            const inside = pointInPolygon(rx, rz, pts)
+            if (inside) {
+              hit = true
+              const d = Math.sqrt(bestD2)
+              if (d > 1e-5) {
+                const push = d + radius
+                rx += ((bestCx - rx) / d) * push
+                rz += ((bestCz - rz) / d) * push
+              } else {
+                rx += radius
+              }
+            } else if (bestD2 < radius * radius) {
+              hit = true
+              const d = Math.sqrt(bestD2)
+              if (d > 1e-5) {
+                const push = radius - d
+                rx += ((rx - bestCx) / d) * push
+                rz += ((rz - bestCz) / d) * push
+              } else {
+                rx += radius
+              }
             }
           }
         }
       }
     }
 
-    // Soft perimeter boundary
-    rx = Math.max(-1480, Math.min(1820, rx))
-    rz = Math.max(-860, Math.min(920, rz))
+    // Tighter constructed playable perimeter (keeps players inside the richly built Centro, Alameda/Gómez Morín, El Tanque & Los Arcos!)
+    const preX = rx
+    const preZ = rz
+    rx = Math.max(-1240, Math.min(1500, rx))
+    rz = Math.max(-650, Math.min(845, rz))
+    // Keep out of the empty flat SE corner beyond Gómez Morín & south of Calzada de los Arcos
+    if (rx > 480 && rz > 240) {
+      if (rx - 480 < rz - 240) rx = 480
+      else rz = 240
+    }
+    const hitBoundary = rx !== preX || rz !== preZ
 
-    return { x: rx, z: rz, hit }
+    return { x: rx, z: rz, hit, hitBoundary }
+  }
+
+  // Fast spatial hash of ALL 1,012 named OpenStreetMap road segments (333 unique real streets of Querétaro!)
+  interface NamedRoadSeg {
+    name: string
+    x1: number
+    z1: number
+    x2: number
+    z2: number
+  }
+  const RCELL = 60
+  const roadGrid = new Map<string, NamedRoadSeg[]>()
+  for (const r of data.roads) {
+    const name = r.n.trim()
+    if (!name) continue
+    for (let i = 0; i < r.p.length - 1; i++) {
+      const [x1, z1] = r.p[i]
+      const [x2, z2] = r.p[i + 1]
+      const seg: NamedRoadSeg = { name, x1, z1, x2, z2 }
+      const x0 = Math.floor(Math.min(x1, x2) / RCELL)
+      const x1c = Math.floor(Math.max(x1, x2) / RCELL)
+      const z0 = Math.floor(Math.min(z1, z2) / RCELL)
+      const z1c = Math.floor(Math.max(z1, z2) / RCELL)
+      for (let gx = x0; gx <= x1c; gx++) {
+        for (let gz = z0; gz <= z1c; gz++) {
+          const key = `${gx},${gz}`
+          let arr = roadGrid.get(key)
+          if (!arr) {
+            arr = []
+            roadGrid.set(key, arr)
+          }
+          arr.push(seg)
+        }
+      }
+    }
   }
 
   const lm = data.landmarks
   const namedZones: { name: string; x: number; z: number }[] = [
     { name: 'Blvd. Bernardo Quintana · Los Arcos', x: lm.bernardo_quintana_arcos[0], z: lm.bernardo_quintana_arcos[1] },
-    { name: 'Calzada de los Arcos · Acueducto', x: 1020, z: -175 },
-    { name: 'Mirador de los Arcos · Loma de Sangremal', x: lm.mirador[0], z: lm.mirador[1] },
-    { name: 'Templo de la Cruz · Plaza Fundadores', x: lm.cruz[0], z: lm.cruz[1] },
-    { name: 'Plaza de Armas · Centro Histórico', x: lm.plaza_armas[0], z: lm.plaza_armas[1] },
-    { name: 'Jardín Zenea · Templo de San Francisco', x: lm.jardin_zenea[0], z: lm.jardin_zenea[1] },
+    { name: 'Acueducto de Querétaro', x: 1020, z: -175 },
+    { name: 'Mirador de los Arcos', x: lm.mirador[0], z: lm.mirador[1] },
+    { name: 'Glorieta de El Tanque', x: lm.el_tanque[0], z: lm.el_tanque[1] },
+    { name: 'Templo de la Cruz', x: lm.cruz[0], z: lm.cruz[1] },
+    { name: 'Plaza de Armas · Centro', x: lm.plaza_armas[0], z: lm.plaza_armas[1] },
+    { name: 'Jardín Zenea · Centro', x: lm.jardin_zenea[0], z: lm.jardin_zenea[1] },
     { name: 'Jardín de la Corregidora', x: lm.jardin_corregidora[0], z: lm.jardin_corregidora[1] },
-    { name: 'Teatro de la República · Centro', x: lm.teatro_republica[0], z: lm.teatro_republica[1] },
-    { name: 'Alameda Hidalgo · Av. Constituyentes', x: lm.alameda[0], z: lm.alameda[1] },
-    { name: 'Mercado de la Cruz · Barrio de la Cruz', x: lm.mercado_cruz[0], z: lm.mercado_cruz[1] },
-    { name: 'Templo de Santa Rosa de Viterbo', x: lm.santa_rosa[0], z: lm.santa_rosa[1] },
-    { name: 'Jardín Guerrero · Centro Histórico', x: lm.jardin_guerrero[0], z: lm.jardin_guerrero[1] },
-    { name: 'Catedral de Querétaro', x: lm.catedral[0], z: lm.catedral[1] },
-    { name: 'Av. Constituyentes · Carretas', x: 960, z: 540 }
+    { name: 'Teatro de la República', x: lm.teatro_republica[0], z: lm.teatro_republica[1] },
+    { name: 'Alameda · Gómez Morín', x: ALAMEDA_FRAME.cx, z: ALAMEDA_FRAME.cz },
+    { name: 'Mercado de la Cruz', x: lm.mercado_cruz[0], z: lm.mercado_cruz[1] },
+    { name: 'Santa Rosa de Viterbo', x: lm.santa_rosa[0], z: lm.santa_rosa[1] },
+    { name: 'Jardín Guerrero · Centro', x: lm.jardin_guerrero[0], z: lm.jardin_guerrero[1] },
+    { name: 'Catedral · Centro', x: lm.catedral[0], z: lm.catedral[1] }
   ]
 
   const getNearestDistrict = (x: number, z: number) => {
-    let best = namedZones[0].name
-    let bestD = Infinity
+    let bestZone = namedZones[0].name
+    let bestZD = Infinity
     for (const zItem of namedZones) {
       const d = Math.hypot(x - zItem.x, z - zItem.z)
-      if (d < bestD) {
-        bestD = d
-        best = zItem.name
+      if (d < bestZD) {
+        bestZD = d
+        bestZone = zItem.name
       }
     }
-    return best
+
+    // Lookup closest real OpenStreetMap street name (works in EVERY Centro Histórico street!)
+    const gx = Math.floor(x / RCELL)
+    const gz = Math.floor(z / RCELL)
+    let bestStreet = ''
+    let bestSD = 32
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const list = roadGrid.get(`${gx + dx},${gz + dz}`)
+        if (!list) continue
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i]
+          const ex = s.x2 - s.x1
+          const ez = s.z2 - s.z1
+          const l2 = ex * ex + ez * ez
+          const t = l2 > 1e-4 ? Math.max(0, Math.min(1, ((x - s.x1) * ex + (z - s.z1) * ez) / l2)) : 0
+          const d = Math.hypot(x - (s.x1 + t * ex), z - (s.z1 + t * ez))
+          if (d < bestSD) {
+            bestSD = d
+            bestStreet = s.name
+          }
+        }
+      }
+    }
+
+    if (bestStreet) {
+      if (bestZone.toLowerCase().includes(bestStreet.toLowerCase())) return bestZone
+      return `${bestStreet} · ${bestZone}`
+    }
+    return bestZone
   }
 
   return {

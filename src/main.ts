@@ -1,8 +1,11 @@
 import * as THREE from 'three'
 import './style.css'
-import type { CameraMode, CityData, TeleportSpot, TimeOfDay } from './types'
+import type { CameraMode, CityData, PlayerVehicle, TeleportSpot, TimeOfDay, VehicleId } from './types'
 import { createAnimoTruck } from './truck'
+import { createNissanMarch } from './march'
+import { createPlayableQroBus } from './qrobus'
 import { buildCity } from './city'
+import { createLivingWorld } from './living'
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
 
@@ -32,6 +35,15 @@ async function init() {
   const speedReadout = document.getElementById('speed-readout')!
   const headingReadout = document.getElementById('heading-readout')!
   const minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement
+  const boundaryToast = document.getElementById('boundary-toast')!
+  const spotDropdown = document.getElementById('spot-dropdown')!
+  const spotDropdownBtn = document.getElementById('spot-dropdown-btn')!
+  const spotMenu = document.getElementById('spot-menu')!
+  const spotCurrentName = document.getElementById('spot-current-name')!
+  const controlsBtn = document.getElementById('btn-controls')!
+  const controlsPopover = document.getElementById('controls-popover')!
+  const controlsCloseBtn = document.getElementById('btn-close-controls')!
+  const onscreenControlsToggle = document.getElementById('toggle-onscreen-controls') as HTMLInputElement
 
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
@@ -44,7 +56,7 @@ async function init() {
   const cityData = (await resp.json()) as CityData
 
   loaderFill.style.width = '68%'
-  loaderStatus.textContent = 'Levantando 4,203 edificios y 74 arcos de cantera rosa...'
+  loaderStatus.textContent = 'Levantando 6,712 edificios y 74 arcos de cantera rosa...'
 
   // --- THREE.JS RENDERER & SCENE ---
   const renderer = new THREE.WebGLRenderer({
@@ -83,41 +95,121 @@ async function init() {
   scene.add(sunLight)
   scene.add(sunLight.target)
 
-  // Subtle sky dome gradient
+  // Rich Querétaro sky dome with procedural drifting cumulus clouds & night stars
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      topColor: { value: new THREE.Color('#5a98cf') },
-      bottomColor: { value: new THREE.Color('#efe4d4') }
+      topColor: { value: new THREE.Color('#2772c9') },
+      bottomColor: { value: new THREE.Color('#d8ebf9') },
+      cloudColor: { value: new THREE.Color('#ffffff') },
+      cloudShade: { value: new THREE.Color('#b6cce0') },
+      cloudOpacity: { value: 0.78 },
+      starOpacity: { value: 0.0 },
+      uTime: { value: 0.0 }
     },
     vertexShader: `
-      varying vec3 vWorldPos;
+      varying vec3 vLocalDir;
       void main() {
+        vLocalDir = normalize(position);
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       uniform vec3 topColor;
       uniform vec3 bottomColor;
-      varying vec3 vWorldPos;
+      uniform vec3 cloudColor;
+      uniform vec3 cloudShade;
+      uniform float cloudOpacity;
+      uniform float starOpacity;
+      uniform float uTime;
+      varying vec3 vLocalDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = p * 2.04 + vec2(17.1, 31.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
       void main() {
-        float h = clamp(normalize(vWorldPos).y * 1.45, 0.0, 1.0);
-        gl_FragColor = vec4(mix(bottomColor, topColor, pow(h, 0.65)), 1.0);
+        vec3 d = normalize(vLocalDir);
+        float h = clamp(d.y * 1.45, 0.0, 1.0);
+        vec3 sky = mix(bottomColor, topColor, pow(h, 0.62));
+
+        // Subtle sunlit horizon glow
+        float horizonGlow = pow(1.0 - clamp(d.y, 0.0, 1.0), 4.0) * 0.14;
+        sky += bottomColor * horizonGlow;
+
+        // Volumetric-feel drifting cumulus clouds across Querétaro sky
+        if (d.y > 0.02) {
+          vec2 uv = d.xz / (d.y + 0.18) * 1.65;
+          uv += vec2(uTime * 0.0085, uTime * 0.0035);
+          float n1 = fbm(uv);
+          float n2 = fbm(uv * 2.1 - vec2(uTime * 0.004, 0.0));
+          float cloudMask = smoothstep(0.47, 0.75, n1 * 0.72 + n2 * 0.34);
+          // Fade clouds smoothly near the horizon so there is no hard seam
+          float elevFade = smoothstep(0.03, 0.24, d.y);
+          float shadeMix = smoothstep(0.45, 0.78, n2);
+          vec3 cCol = mix(cloudShade, cloudColor, shadeMix);
+          sky = mix(sky, cCol, cloudMask * elevFade * cloudOpacity);
+        }
+
+        // Crisp subtle stars at night
+        if (starOpacity > 0.01 && d.y > 0.1) {
+          vec2 suv = floor(d.xz / (d.y + 0.2) * 120.0);
+          float st = hash(suv);
+          if (st > 0.994) {
+            sky += vec3(0.95, 0.97, 1.0) * starOpacity * smoothstep(0.1, 0.4, d.y);
+          }
+        }
+
+        gl_FragColor = vec4(sky, 1.0);
       }
     `
   })
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2600, 24, 16), skyMat)
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2600, 28, 20), skyMat)
   scene.add(skyDome)
 
-  // Build Querétaro 3D City + El Ánimo's Yellow Tow-Truck Pickup
+  // Build Querétaro 3D City + Living Urban World (Traffic, Pedestrians, Birds, Calzada de los Arcos Identity)
   const city = buildCity(cityData)
   scene.add(city.group)
 
-  const truck = createAnimoTruck()
-  scene.add(truck.root)
+  const living = createLivingWorld(cityData)
+  scene.add(living.group)
+
+  // Selectable Player Vehicles: El Ánimo's Yellow Pickup + 2013 Nissan March (Gris Claro) + QroBus!
+  const vehicles: Record<VehicleId, PlayerVehicle> = {
+    animo: createAnimoTruck(),
+    march: createNissanMarch(),
+    qrobus: createPlayableQroBus()
+  }
+  scene.add(vehicles.animo.root)
+  scene.add(vehicles.march.root)
+  scene.add(vehicles.qrobus.root)
+  vehicles.march.root.visible = false
+  vehicles.qrobus.root.visible = false
+
+  let activeVehicleId: VehicleId = 'animo'
+  let activeVehicle: PlayerVehicle = vehicles.animo
 
   const minimap = new CityMinimap(minimapCanvas, cityData)
   const audio = new AnimoAudio()
@@ -130,9 +222,9 @@ async function init() {
     arcos: {
       id: 'arcos',
       label: 'Calzada de los Arcos · Acueducto',
-      x: 984.7,
-      z: -139.0,
-      yaw: yawTo(66.0, -51.2) // Cruising NE alongside the soaring 23m arches toward Bernardo Quintana!
+      x: 974.5,
+      z: -131.0,
+      yaw: yawTo(66.0, -51.2) // Centered on Calzada de los Arcos beside sunlit 23m arches toward Bernardo Quintana
     },
     bq: {
       id: 'bq',
@@ -140,6 +232,13 @@ async function init() {
       x: lm.bernardo_quintana_arcos[0] + 18,
       z: lm.bernardo_quintana_arcos[1] + 22,
       yaw: yawTo(-8.9, -11.5) // Driving right underneath Los Arcos!
+    },
+    tanque: {
+      id: 'tanque',
+      label: 'Glorieta de El Tanque · Av. Zaragoza',
+      x: 235.3,
+      z: 192.3,
+      yaw: yawTo(30.4, -9.2)
     },
     mirador: {
       id: 'mirador',
@@ -172,15 +271,15 @@ async function init() {
     alameda: {
       id: 'alameda',
       label: 'Alameda Hidalgo · Av. Constituyentes',
-      x: -304.9,
-      z: 734.6,
-      yaw: yawTo(-95.7, 38.0)
+      x: -292.1,
+      z: 729.6,
+      yaw: yawTo(95.7, -38.0) // Centered on Av. Constituyentes asphalt lane right beside Alameda's grand stone portal & rejas
     },
     mercado: {
       id: 'mercado',
       label: 'Mercado de la Cruz · Barrio de la Cruz',
       x: -61.1,
-      z: -632.3,
+      z: -620.0,
       yaw: yawTo(-71.0, 7.2)
     }
   }
@@ -219,10 +318,15 @@ async function init() {
 
     vehicle.honkTimer = 1.85
 
-    // Spawn floating comic ¡ÁNIMO! speech bubble directly above the truck
+    // Spawn floating comic speech bubble directly above the vehicle
     const bubble = document.createElement('div')
     bubble.className = 'shout-bubble'
-    bubble.textContent = SHOUT_PHRASES[phraseIdx % SHOUT_PHRASES.length]
+    bubble.textContent =
+      activeVehicleId === 'qrobus'
+        ? '¡PRÓXIMA PARADA: LOS ARCOS!'
+        : activeVehicleId === 'march'
+          ? '¡PII-PII! · QUERÉTARO'
+          : SHOUT_PHRASES[phraseIdx % SHOUT_PHRASES.length]
     phraseIdx++
 
     let sx = window.innerWidth * 0.5
@@ -241,7 +345,7 @@ async function init() {
     window.setTimeout(() => bubble.remove(), 2450)
 
     try {
-      audio.playHorn()
+      audio.playHorn(activeVehicleId)
     } catch {
       // Ignore autoplay restrictions in headless browsers
     }
@@ -252,44 +356,56 @@ async function init() {
     document.body.classList.toggle('theme-night', mode === 'night')
 
     if (mode === 'day') {
-      skyMat.uniforms.topColor.value.set('#4e8ec9')
-      skyMat.uniforms.bottomColor.value.set('#efe3d2')
-      scene.fog = new THREE.FogExp2('#dcd3c7', 0.00058)
-      hemiLight.color.set('#e8f2ff')
-      hemiLight.groundColor.set('#9c7c63')
-      hemiLight.intensity = 1.02
-      sunLight.color.set('#fff3db')
-      sunLight.intensity = 2.25
-      renderer.toneMappingExposure = 1.08
+      skyMat.uniforms.topColor.value.set('#2270cc')
+      skyMat.uniforms.bottomColor.value.set('#d8ebf8')
+      skyMat.uniforms.cloudColor.value.set('#ffffff')
+      skyMat.uniforms.cloudShade.value.set('#b7cde2')
+      skyMat.uniforms.cloudOpacity.value = 0.82
+      skyMat.uniforms.starOpacity.value = 0.0
+      scene.fog = new THREE.FogExp2('#d8e6f2', 0.00036)
+      hemiLight.color.set('#f0f6ff')
+      hemiLight.groundColor.set('#c4a487')
+      hemiLight.intensity = 1.22
+      sunLight.color.set('#fff6e3')
+      sunLight.intensity = 2.45
+      renderer.toneMappingExposure = 1.12
       city.buildingMat.emissiveIntensity = 0
-      city.lampGlowMat.emissiveIntensity = 0.1
+      city.lampGlowMat.emissiveIntensity = 0.08
       city.aqueductGlowMat.emissiveIntensity = 0
       for (const l of city.aqueductLights) l.intensity = 0
     } else if (mode === 'sunset') {
-      skyMat.uniforms.topColor.value.set('#383e6e')
-      skyMat.uniforms.bottomColor.value.set('#f09562')
-      scene.fog = new THREE.FogExp2('#d68b6c', 0.00072)
-      hemiLight.color.set('#ffbc8c')
-      hemiLight.groundColor.set('#6b483d')
-      hemiLight.intensity = 0.92
-      sunLight.color.set('#ff9954')
-      sunLight.intensity = 2.2
-      renderer.toneMappingExposure = 1.04
+      skyMat.uniforms.topColor.value.set('#373e72')
+      skyMat.uniforms.bottomColor.value.set('#f5945c')
+      skyMat.uniforms.cloudColor.value.set('#ffcf9e')
+      skyMat.uniforms.cloudShade.value.set('#995e6a')
+      skyMat.uniforms.cloudOpacity.value = 0.72
+      skyMat.uniforms.starOpacity.value = 0.08
+      scene.fog = new THREE.FogExp2('#df8e6a', 0.00056)
+      hemiLight.color.set('#ffc394')
+      hemiLight.groundColor.set('#7a5142')
+      hemiLight.intensity = 1.02
+      sunLight.color.set('#ff9b52')
+      sunLight.intensity = 2.45
+      renderer.toneMappingExposure = 1.08
       city.buildingMat.emissiveIntensity = 0.52
       city.lampGlowMat.emissiveIntensity = 1.6
       city.aqueductGlowMat.emissiveIntensity = 1.6
       for (const l of city.aqueductLights) l.intensity = 55
     } else {
       // Night — illuminated Los Arcos & warm Centro Histórico windows!
-      skyMat.uniforms.topColor.value.set('#0e1630')
-      skyMat.uniforms.bottomColor.value.set('#252f52')
-      scene.fog = new THREE.FogExp2('#19213c', 0.00074)
+      skyMat.uniforms.topColor.value.set('#0b132b')
+      skyMat.uniforms.bottomColor.value.set('#222c4f')
+      skyMat.uniforms.cloudColor.value.set('#3a4870')
+      skyMat.uniforms.cloudShade.value.set('#18213d')
+      skyMat.uniforms.cloudOpacity.value = 0.42
+      skyMat.uniforms.starOpacity.value = 0.85
+      scene.fog = new THREE.FogExp2('#19213c', 0.00066)
       hemiLight.color.set('#6a85c4')
       hemiLight.groundColor.set('#2a2634')
-      hemiLight.intensity = 0.92
+      hemiLight.intensity = 0.96
       sunLight.color.set('#9fc0f5')
       sunLight.intensity = 0.95
-      renderer.toneMappingExposure = 1.18
+      renderer.toneMappingExposure = 1.2
       city.buildingMat.emissiveIntensity = 1.15
       city.lampGlowMat.emissiveIntensity = 2.8
       city.aqueductGlowMat.emissiveIntensity = 2.8
@@ -309,8 +425,21 @@ async function init() {
     const fwdX = -Math.sin(vehicle.yaw)
     const fwdZ = -Math.cos(vehicle.yaw)
     if (cameraMode === 'chase') {
-      camPos.set(vehicle.x + Math.sin(vehicle.yaw) * 9.6, 4.2, vehicle.z + Math.cos(vehicle.yaw) * 9.6)
+      camPos.set(
+        vehicle.x + Math.sin(vehicle.yaw) * activeVehicle.chaseDistBase,
+        activeVehicle.chaseHeightBase,
+        vehicle.z + Math.cos(vehicle.yaw) * activeVehicle.chaseDistBase
+      )
       camTarget.set(vehicle.x + fwdX * 6.5, 1.85, vehicle.z + fwdZ * 6.5)
+      camera.position.copy(camPos)
+      camera.lookAt(camTarget)
+    } else if (cameraMode === 'hood') {
+      camPos.set(
+        vehicle.x + fwdX * activeVehicle.hoodCamForward - Math.cos(vehicle.yaw) * 0.25,
+        activeVehicle.hoodCamHeight,
+        vehicle.z + fwdZ * activeVehicle.hoodCamForward + Math.sin(vehicle.yaw) * 0.25
+      )
+      camTarget.set(vehicle.x + fwdX * 26, activeVehicle.hoodCamHeight - 0.35, vehicle.z + fwdZ * 26)
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
     } else if (cameraMode === 'orbit') {
@@ -325,6 +454,18 @@ async function init() {
     }
   }
 
+  const setSpotMenuOpen = (open: boolean) => {
+    spotDropdown.classList.toggle('open', open)
+    spotDropdownBtn.setAttribute('aria-expanded', String(open))
+    spotMenu.hidden = !open
+  }
+
+  const setControlsOpen = (open: boolean) => {
+    controlsPopover.hidden = !open
+    controlsBtn.classList.toggle('active', open)
+    controlsBtn.setAttribute('aria-expanded', String(open))
+  }
+
   const teleportTo = (spotId: string) => {
     const s = SPOTS[spotId]
     if (!s) return
@@ -335,13 +476,35 @@ async function init() {
     vehicle.steer = 0
     chaseLookOffset = 0
     orbitYaw = s.yaw + 0.45
-    truck.root.position.set(vehicle.x, 0, vehicle.z)
-    truck.root.rotation.y = vehicle.yaw
+    activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
+    activeVehicle.root.rotation.y = vehicle.yaw
     snapCameraToVehicle()
-    locationLabel.textContent = s.label
+    locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
 
-    document.querySelectorAll<HTMLButtonElement>('.spot-chip').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.spot === spotId)
+    document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
+      const isSelected = btn.dataset.spot === spotId
+      btn.classList.toggle('active', isSelected)
+      btn.setAttribute('aria-selected', String(isSelected))
+      if (isSelected && btn.dataset.short) {
+        spotCurrentName.textContent = btn.dataset.short
+      }
+    })
+    setSpotMenuOpen(false)
+  }
+
+  const animoBtn = document.getElementById('btn-animo')!
+
+  const setVehicle = (id: VehicleId) => {
+    activeVehicleId = id
+    activeVehicle = vehicles[id]
+    vehicles.animo.root.visible = id === 'animo'
+    vehicles.march.root.visible = id === 'march'
+    vehicles.qrobus.root.visible = id === 'qrobus'
+    activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
+    activeVehicle.root.rotation.y = vehicle.yaw
+    animoBtn.textContent = id === 'animo' ? '¡ÁNIMO!' : id === 'qrobus' ? 'CLAXON BUS' : 'CLAXON'
+    document.querySelectorAll<HTMLButtonElement>('[data-vehicle]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.vehicle === id)
     })
   }
 
@@ -358,6 +521,14 @@ async function init() {
   }
 
   // --- UI EVENT BINDINGS ---
+  document.querySelectorAll<HTMLButtonElement>('[data-vehicle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      audio.unlock()
+      setVehicle((btn.dataset.vehicle as VehicleId) || 'animo')
+      btn.blur()
+    })
+  })
+
   document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const t = btn.dataset.time as TimeOfDay
@@ -365,30 +536,61 @@ async function init() {
       document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
         b.classList.toggle('active', b === btn)
       })
+      btn.blur()
     })
   })
 
   document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
     btn.addEventListener('click', () => {
       setCameraMode(btn.dataset.cam as CameraMode)
+      btn.blur()
     })
   })
 
-  document.querySelectorAll<HTMLButtonElement>('.spot-chip').forEach((btn) => {
-    btn.addEventListener('click', () => {
+  spotDropdownBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    setSpotMenuOpen(spotMenu.hidden)
+    spotDropdownBtn.blur()
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
       audio.unlock()
       teleportTo(btn.dataset.spot || 'arcos')
+      btn.blur()
     })
   })
 
-  const animoBtn = document.getElementById('btn-animo')!
-  animoBtn.addEventListener('pointerdown', (e) => {
+  controlsBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    triggerAnimoShout()
+    setControlsOpen(controlsPopover.hidden)
+    controlsBtn.blur()
   })
+
+  controlsCloseBtn.addEventListener('click', () => {
+    setControlsOpen(false)
+  })
+
+  onscreenControlsToggle.addEventListener('change', () => {
+    document.body.classList.toggle('force-touch', onscreenControlsToggle.checked)
+    onscreenControlsToggle.blur()
+  })
+
+  window.addEventListener('click', (e) => {
+    const target = e.target as Node
+    if (!spotDropdown.contains(target)) {
+      setSpotMenuOpen(false)
+    }
+    if (!controlsPopover.contains(target) && !controlsBtn.contains(target)) {
+      setControlsOpen(false)
+    }
+  })
+
   animoBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     triggerAnimoShout()
+    animoBtn.blur()
   })
 
   const audioBtn = document.getElementById('btn-audio')!
@@ -399,9 +601,10 @@ async function init() {
     audio.setMuted(nextMuted)
     audioBtn.classList.toggle('muted', nextMuted)
     audioWaves.style.opacity = nextMuted ? '0.2' : '1'
+    audioBtn.blur()
   })
 
-  // Keyboard listeners
+  // Keyboard listeners (WASD + Arrow keys for driving, Space for ¡ÁNIMO! horn, Shift for handbrake)
   window.addEventListener('keydown', (e) => {
     const code = e.code
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
@@ -410,8 +613,14 @@ async function init() {
     audio.unlock()
     keys.add(code)
 
-    if (code === 'KeyH' && !e.repeat) {
+    if (code === 'Escape') {
+      setSpotMenuOpen(false)
+      setControlsOpen(false)
+    } else if ((code === 'Space' || code === 'KeyH') && !e.repeat) {
       triggerAnimoShout()
+    } else if (code === 'KeyV' && !e.repeat) {
+      const order: VehicleId[] = ['animo', 'march', 'qrobus']
+      setVehicle(order[(order.indexOf(activeVehicleId) + 1) % order.length])
     } else if (code === 'KeyC' && !e.repeat) {
       const order: CameraMode[] = ['chase', 'hood', 'orbit']
       setCameraMode(order[(order.indexOf(cameraMode) + 1) % order.length])
@@ -422,6 +631,10 @@ async function init() {
 
   window.addEventListener('keyup', (e) => {
     keys.delete(e.code)
+  })
+
+  window.addEventListener('blur', () => {
+    keys.clear()
   })
 
   // Touch driving buttons
@@ -484,13 +697,14 @@ async function init() {
 
   // Initial mood & camera snap
   applyTimeOfDay('day')
-  truck.root.position.set(vehicle.x, 0, vehicle.z)
-  truck.root.rotation.y = vehicle.yaw
+  activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
+  activeVehicle.root.rotation.y = vehicle.yaw
+  locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
   snapCameraToVehicle()
 
   // Hide loader smoothly
   loaderFill.style.width = '100%'
-  loaderStatus.textContent = '¡Listo! Presiona W o ↑ para recorrer Querétaro'
+  loaderStatus.textContent = '¡Listo! Usa WASD o flechas para recorrer Querétaro · Espacio para ¡ÁNIMO!'
   window.setTimeout(() => {
     loaderEl.classList.add('hidden')
     // Friendly welcoming "¡ÁNIMO!" bubble right after load
@@ -508,6 +722,8 @@ async function init() {
   // --- MAIN ANIMATION LOOP ---
   let prevTime = performance.now()
   let districtTimer = 0
+  let lastBoundaryToastMs = -10000
+  let boundaryHideTimer = 0
   const sunOffset = new THREE.Vector3()
   const desiredCam = new THREE.Vector3()
   const desiredTarget = new THREE.Vector3()
@@ -518,72 +734,97 @@ async function init() {
     prevTime = now
     const timeSec = now * 0.001
 
-    // Read controls
+    // Read controls (WASD or Arrow keys to drive, Shift for handbrake, Space for ¡ÁNIMO! horn)
     const accelInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
     const steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)
-    const handbrake = keys.has('Space')
+    const handbrake = keys.has('ShiftLeft') || keys.has('ShiftRight')
 
     // Smooth steering
     const targetSteer = steerInput
-    vehicle.steer = THREE.MathUtils.lerp(vehicle.steer, targetSteer, Math.min(1, dt * 10))
+    vehicle.steer = THREE.MathUtils.lerp(vehicle.steer, targetSteer, Math.min(1, dt * 11))
 
-    // Longitudinal physics (max ~82 km/h = 23 m/s, reverse ~25 km/h = -7 m/s)
-    const maxFwd = 23.0
-    const maxRev = -7.5
+    // Punchy cruiser physics adapted per vehicle (QroBus heavier/wider, March & El Ánimo brisk!)
+    const maxFwd = activeVehicle.maxSpeed
+    const maxRev = activeVehicleId === 'qrobus' ? -10.0 : -14.0
+    const accelRate = activeVehicleId === 'qrobus' ? 19.0 : 28.0
     let braking = false
 
     if (handbrake) {
       braking = true
-      const decel = 26 * dt
+      const decel = 52 * dt
       if (Math.abs(vehicle.speed) <= decel) vehicle.speed = 0
       else vehicle.speed -= Math.sign(vehicle.speed) * decel
     } else if (accelInput > 0) {
       if (vehicle.speed < 0) {
         braking = true
-        vehicle.speed += 24 * dt
+        vehicle.speed += 44 * dt
       } else {
-        vehicle.speed = Math.min(maxFwd, vehicle.speed + 14.5 * dt)
+        vehicle.speed = Math.min(maxFwd, vehicle.speed + accelRate * dt)
       }
     } else if (accelInput < 0) {
-      if (vehicle.speed > 0.6) {
+      if (vehicle.speed > 0.8) {
         braking = true
-        vehicle.speed -= 26 * dt
+        vehicle.speed -= 46 * dt
       } else {
-        vehicle.speed = Math.max(maxRev, vehicle.speed - 11.5 * dt)
+        vehicle.speed = Math.max(maxRev, vehicle.speed - 19.0 * dt)
       }
     } else {
-      // Natural rolling resistance
-      const drag = 5.2 * dt
+      const drag = 7.5 * dt
       if (Math.abs(vehicle.speed) <= drag) vehicle.speed = 0
       else vehicle.speed -= Math.sign(vehicle.speed) * drag
     }
 
-    // Turn rate scales cleanly with speed (responsive at city speeds, stable at high speed)
+    // Turn rate scales cleanly with speed (slightly wider turning circle for QroBus)
     if (Math.abs(vehicle.speed) > 0.08) {
-      const speedFactor = Math.min(1, Math.abs(vehicle.speed) / 5.5) * (1 - Math.abs(vehicle.speed) / 48)
+      const speedFactor = Math.min(1, Math.abs(vehicle.speed) / 6.0) * Math.max(0.34, 1 - Math.abs(vehicle.speed) / 72)
       const dirSign = vehicle.speed >= 0 ? 1 : -1
-      vehicle.yaw += vehicle.steer * 2.15 * speedFactor * dirSign * dt
+      const steerMult = activeVehicleId === 'qrobus' ? 1.65 : 2.25
+      vehicle.yaw += vehicle.steer * steerMult * speedFactor * dirSign * dt
     }
 
-    // Move along forward vector (-sin(yaw), -cos(yaw))
-    const nextX = vehicle.x - Math.sin(vehicle.yaw) * vehicle.speed * dt
-    const nextZ = vehicle.z - Math.cos(vehicle.yaw) * vehicle.speed * dt
-
-    const col = city.resolveCollision(nextX, nextZ, 1.45)
-    vehicle.x = col.x
-    vehicle.z = col.z
-    if (col.hit) {
-      vehicle.speed *= 0.62
+    // Move along forward vector (-sin(yaw), -cos(yaw)) with sub-stepping + SOLID building, median & LIVE TRAFFIC collisions!
+    const subSteps = Math.abs(vehicle.speed * dt) > 1.0 ? 2 : 1
+    let hitBuilding = false
+    let hitTraffic = false
+    let hitBoundary = false
+    const pRadius = activeVehicle.colliderRadius
+    for (let s = 0; s < subSteps; s++) {
+      const stepDt = dt / subSteps
+      const nextX = vehicle.x - Math.sin(vehicle.yaw) * vehicle.speed * stepDt
+      const nextZ = vehicle.z - Math.cos(vehicle.yaw) * vehicle.speed * stepDt
+      const col = city.resolveCollision(nextX, nextZ, pRadius)
+      const tCol = living.resolveTrafficCollision(col.x, col.z, pRadius)
+      vehicle.x = tCol.x
+      vehicle.z = tCol.z
+      if (col.hit) hitBuilding = true
+      if (col.hitBoundary) hitBoundary = true
+      if (tCol.hit) hitTraffic = true
+    }
+    if (hitBoundary && now - lastBoundaryToastMs > 2200) {
+      lastBoundaryToastMs = now
+      boundaryToast.classList.add('visible')
+      window.clearTimeout(boundaryHideTimer)
+      boundaryHideTimer = window.setTimeout(() => {
+        boundaryToast.classList.remove('visible')
+      }, 2100)
+    }
+    if (hitTraffic) {
+      if (Math.abs(vehicle.speed) > 3.5) {
+        audio.playBump(Math.abs(vehicle.speed) / 25)
+      }
+      vehicle.speed *= 0.25
+    } else if (hitBuilding) {
+      vehicle.speed *= 0.72
     }
 
     if (vehicle.honkTimer > 0) {
       vehicle.honkTimer = Math.max(0, vehicle.honkTimer - dt)
     }
 
-    // Update El Ánimo's yellow truck mesh & animations
-    truck.root.position.set(vehicle.x, 0, vehicle.z)
-    truck.root.rotation.y = vehicle.yaw
-    truck.update({
+    // Update active player vehicle mesh & animations
+    activeVehicle.root.position.set(vehicle.x, 0, vehicle.z)
+    activeVehicle.root.rotation.y = vehicle.yaw
+    activeVehicle.update({
       dt,
       speed: vehicle.speed,
       steer: vehicle.steer,
@@ -594,12 +835,16 @@ async function init() {
       time: timeSec
     })
 
-    audio.updateEngine(Math.abs(vehicle.speed), accelInput !== 0)
+    // Update living city (AI traffic, walking pedestrians, soaring birds) & drifting sky clouds
+    living.update(dt, timeSec, vehicle.x, vehicle.z, timeOfDay)
+    skyMat.uniforms.uTime.value = timeSec
+
+    audio.updateEngine(Math.abs(vehicle.speed), accelInput !== 0, activeVehicleId, timeOfDay, dt)
 
     // Keep shadow frustum & sky dome centered on truck for crisp shadows everywhere in Querétaro
     skyDome.position.set(vehicle.x, 0, vehicle.z)
-    if (timeOfDay === 'day') sunOffset.set(85, 130, 65)
-    else if (timeOfDay === 'sunset') sunOffset.set(-145, 34, 48)
+    if (timeOfDay === 'day') sunOffset.set(110, 128, 125) // Warm SE sun directly illuminating Los Arcos & Centro facades!
+    else if (timeOfDay === 'sunset') sunOffset.set(-145, 38, 68)
     else sunOffset.set(-60, 110, -75)
 
     sunLight.position.set(vehicle.x + sunOffset.x, sunOffset.y, vehicle.z + sunOffset.z)
@@ -615,10 +860,17 @@ async function init() {
     const fwdX = -Math.sin(vehicle.yaw)
     const fwdZ = -Math.cos(vehicle.yaw)
 
+    // Subtle dynamic FOV boost at high speed for brisk city cruising feel
+    const targetFov = cameraMode === 'orbit' ? 54 : 56 + Math.min(10, Math.abs(vehicle.speed) * 0.22)
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 6))
+      camera.updateProjectionMatrix()
+    }
+
     if (cameraMode === 'chase') {
       const lookYaw = vehicle.yaw + chaseLookOffset
-      const dist = 9.4 + Math.min(3.0, Math.abs(vehicle.speed) * 0.12)
-      const height = 4.15 + Math.min(0.8, Math.abs(vehicle.speed) * 0.03)
+      const dist = activeVehicle.chaseDistBase + Math.min(3.8, Math.abs(vehicle.speed) * 0.09)
+      const height = activeVehicle.chaseHeightBase + Math.min(0.95, Math.abs(vehicle.speed) * 0.022)
       desiredCam.set(
         vehicle.x + Math.sin(lookYaw) * dist,
         height,
@@ -630,9 +882,12 @@ async function init() {
       camera.position.copy(camPos)
       camera.lookAt(camTarget)
     } else if (cameraMode === 'hood') {
-      // Right from the cabin / hood view looking over the yellow checkered hood!
-      camera.position.set(vehicle.x + fwdX * 0.15 - Math.cos(vehicle.yaw) * 0.25, 1.82, vehicle.z + fwdZ * 0.15 + Math.sin(vehicle.yaw) * 0.25)
-      camera.lookAt(vehicle.x + fwdX * 26, 1.45, vehicle.z + fwdZ * 26)
+      camera.position.set(
+        vehicle.x + fwdX * activeVehicle.hoodCamForward - Math.cos(vehicle.yaw) * 0.25,
+        activeVehicle.hoodCamHeight,
+        vehicle.z + fwdZ * activeVehicle.hoodCamForward + Math.sin(vehicle.yaw) * 0.25
+      )
+      camera.lookAt(vehicle.x + fwdX * 26, activeVehicle.hoodCamHeight - 0.35, vehicle.z + fwdZ * 26)
       camPos.copy(camera.position)
     } else {
       // Free aerial orbit view around the truck
@@ -652,10 +907,10 @@ async function init() {
     const kmh = Math.round(Math.abs(vehicle.speed) * 3.6)
     speedReadout.textContent = `${kmh} km/h`
     headingReadout.textContent = headingToCompass(vehicle.yaw)
-    minimap.update(vehicle.x, vehicle.z, vehicle.yaw)
+    minimap.update(vehicle.x, vehicle.z, vehicle.yaw, activeVehicle.minimapColor)
 
     districtTimer += dt
-    if (districtTimer > 0.35) {
+    if (districtTimer > 0.25) {
       districtTimer = 0
       locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
     }

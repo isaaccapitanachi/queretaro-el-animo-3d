@@ -1,13 +1,18 @@
 import type { CityData } from './types'
 
+/**
+ * Refined 2D real-time minimap aligned with the tighter built perimeter of Querétaro:
+ * Crisp street hierarchy, rotated Alameda Hidalgo, subtle architectural aqueduct dots (no weird red slash!),
+ * and live directional vehicle arrow.
+ */
 export class CityMinimap {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
   private baseCanvas: HTMLCanvasElement
-  private minX = -1480
-  private maxX = 1820
-  private minZ = -860
-  private maxZ = 920
+  private minX = -1260
+  private maxX = 1520
+  private minZ = -670
+  private maxZ = 860
 
   constructor(canvas: HTMLCanvasElement, data: CityData) {
     this.canvas = canvas
@@ -29,15 +34,33 @@ export class CityMinimap {
     const w = this.baseCanvas.width
     const h = this.baseCanvas.height
 
-    ctx.fillStyle = '#efe7dc'
+    // Clean refined warm-ivory map canvas
+    ctx.fillStyle = '#f3eee6'
     ctx.fillRect(0, 0, w, h)
 
-    // Parks
+    // Subtle built urban footprint blocks (very light tint so streets pop!)
+    ctx.fillStyle = 'rgba(182, 168, 152, 0.22)'
+    for (let i = 0; i < data.buildings.length; i += 2) {
+      const pts = data.buildings[i].p
+      if (pts.length < 3) continue
+      const [bx, by] = this.toCanvas(pts[0][0], pts[0][1])
+      if (bx < -4 || bx > w + 4 || by < -4 || by > h + 4) continue
+      ctx.fillRect(bx - 1, by - 1, 2.2, 2.2)
+    }
+
+    // Parks (exact rotated Alameda Hidalgo between Zaragoza/Pasteur/Constituyentes/Corregidora)
+    const ALAMEDA_CORNERS: [number, number][] = [
+      [-498, 456],
+      [-205, 349],
+      [-95, 670],
+      [-386, 769]
+    ]
     for (const pk of data.parks) {
       if (pk.p.length < 3) continue
-      ctx.fillStyle = pk.k === 'S' ? '#d8c5ae' : '#a7c292'
+      const pts = pk.n === 'Alameda Hidalgo' ? ALAMEDA_CORNERS : pk.p
+      ctx.fillStyle = pk.k === 'S' ? '#e2d3be' : '#9cc484'
       ctx.beginPath()
-      pk.p.forEach(([x, z], i) => {
+      pts.forEach(([x, z], i) => {
         const [cx, cy] = this.toCanvas(x, z)
         if (i === 0) ctx.moveTo(cx, cy)
         else ctx.lineTo(cx, cy)
@@ -46,9 +69,9 @@ export class CityMinimap {
       ctx.fill()
     }
 
-    // Minor roads
-    ctx.strokeStyle = 'rgba(92, 82, 72, 0.28)'
-    ctx.lineWidth = 0.8
+    // Minor Centro Histórico streets
+    ctx.strokeStyle = 'rgba(105, 96, 86, 0.24)'
+    ctx.lineWidth = 0.75
     for (const r of data.roads) {
       if (r.k === 'T' || r.k === 'P' || r.k === 'S') continue
       ctx.beginPath()
@@ -60,9 +83,11 @@ export class CityMinimap {
       ctx.stroke()
     }
 
-    // Major avenues (Bernardo Quintana, Constituyentes, Zaragoza, Calzada de los Arcos)
-    ctx.strokeStyle = '#5f5750'
-    ctx.lineWidth = 1.9
+    // Primary avenues (Bernardo Quintana, Constituyentes, Zaragoza, Corregidora, Calzada de los Arcos)
+    ctx.strokeStyle = '#6c655e'
+    ctx.lineWidth = 1.7
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
     for (const r of data.roads) {
       if (!(r.k === 'T' || r.k === 'P' || r.k === 'S')) continue
       ctx.beginPath()
@@ -74,12 +99,13 @@ export class CityMinimap {
       ctx.stroke()
     }
 
-    // Aqueduct highlighted in bold cantera rosa!
+    // Subtle refined dashed architectural trace for Acueducto de Querétaro (reads cleanly as monument arches!)
     const aq = data.landmarks.acueducto_line
     if (aq.length >= 2) {
-      ctx.strokeStyle = '#a83c38'
-      ctx.lineWidth = 3.2
-      ctx.lineCap = 'round'
+      ctx.save()
+      ctx.strokeStyle = 'rgba(176, 86, 66, 0.72)'
+      ctx.lineWidth = 2.0
+      ctx.setLineDash([2.5, 2.5])
       ctx.beginPath()
       aq.forEach(([x, z], i) => {
         const [cx, cy] = this.toCanvas(x, z)
@@ -87,40 +113,53 @@ export class CityMinimap {
         else ctx.lineTo(cx, cy)
       })
       ctx.stroke()
+      ctx.restore()
     }
 
-    // Subtle labels
-    ctx.fillStyle = '#6c5a4b'
-    ctx.font = '700 8px "Plus Jakarta Sans", sans-serif'
-    const [cx, cy] = this.toCanvas(-680, 0)
-    ctx.fillText('CENTRO', cx - 18, cy + 3)
-    const [ax, ay] = this.toCanvas(1120, -250)
-    ctx.fillStyle = '#8b2622'
-    ctx.fillText('ARCOS', ax - 14, ay - 6)
+    // Crisp minimal neighborhood labels with clean soft halo
+    ctx.font = '800 7.5px "Plus Jakarta Sans", sans-serif'
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 2.5
+    ctx.strokeStyle = 'rgba(243, 238, 230, 0.94)'
+
+    const drawLabel = (text: string, wx: number, wz: number, color: string, ox = 0, oy = 0) => {
+      const [lx, ly] = this.toCanvas(wx, wz)
+      ctx.strokeText(text, lx + ox, ly + oy)
+      ctx.fillStyle = color
+      ctx.fillText(text, lx + ox, ly + oy)
+    }
+
+    drawLabel('CENTRO', -700, 10, '#5a4a3c', -18, 3)
+    drawLabel('ALAMEDA', -296, 560, '#375c28', -20, 3)
+    drawLabel('LOS ARCOS', 1020, -245, '#8f3a2a', -26, -7)
   }
 
-  public update(x: number, z: number, yaw: number) {
+  public update(x: number, z: number, yaw: number, markerColor = '#f7c600') {
     const ctx = this.ctx
     ctx.drawImage(this.baseCanvas, 0, 0)
 
     const [px, py] = this.toCanvas(x, z)
 
-    // Draw bright El Ánimo yellow directional arrow
+    // Soft location halo + crisp directional vehicle arrow
     ctx.save()
     ctx.translate(px, py)
-    // Forward in world is (-sin(yaw), -cos(yaw)) -> canvas (dx = -sin(yaw), dy = -cos(yaw))
+    ctx.beginPath()
+    ctx.arc(0, 0, 8.5, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(20, 18, 16, 0.14)'
+    ctx.fill()
+
     const angle = Math.atan2(-Math.cos(yaw), -Math.sin(yaw))
     ctx.rotate(angle)
 
     ctx.beginPath()
-    ctx.moveTo(7.5, 0)
-    ctx.lineTo(-5.5, -4.8)
-    ctx.lineTo(-3.2, 0)
-    ctx.lineTo(-5.5, 4.8)
+    ctx.moveTo(7.2, 0)
+    ctx.lineTo(-5.2, -4.5)
+    ctx.lineTo(-3.0, 0)
+    ctx.lineTo(-5.2, 4.5)
     ctx.closePath()
-    ctx.fillStyle = '#f7c600'
+    ctx.fillStyle = markerColor
     ctx.fill()
-    ctx.lineWidth = 1.6
+    ctx.lineWidth = 1.5
     ctx.strokeStyle = '#141210'
     ctx.stroke()
     ctx.restore()

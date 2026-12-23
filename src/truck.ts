@@ -1,7 +1,7 @@
 import * as THREE from 'three'
+import type { PlayerVehicle, VehicleUpdateOpts } from './types'
 
-export interface AnimoTruck {
-  root: THREE.Group
+export interface AnimoTruck extends PlayerVehicle {
   bodyGroup: THREE.Group
   frontLeftPivot: THREE.Group
   frontRightPivot: THREE.Group
@@ -14,16 +14,7 @@ export interface AnimoTruck {
   headlightRight: THREE.SpotLight
   headlightGlows: THREE.Mesh[]
   brakeLights: THREE.Mesh[]
-  update: (opts: {
-    dt: number
-    speed: number
-    steer: number
-    braking: boolean
-    honkTimer: number
-    isNight: boolean
-    isSunset: boolean
-    time: number
-  }) => void
+  update: (opts: VehicleUpdateOpts) => void
 }
 
 function makeCanvasTexture(
@@ -266,23 +257,15 @@ function createShirtTexture(): THREE.CanvasTexture {
   })
 }
 
-function buildWheel(): THREE.Group {
+interface WheelMaterials {
+  tireMat: THREE.MeshStandardMaterial
+  rimYellowMat: THREE.MeshStandardMaterial
+  hubMat: THREE.MeshStandardMaterial
+}
+
+function buildWheel(mats: WheelMaterials): THREE.Group {
   const wheel = new THREE.Group()
-  const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x1e1f22,
-    roughness: 0.88,
-    metalness: 0.05
-  })
-  const rimYellowMat = new THREE.MeshStandardMaterial({
-    color: 0xdab010, // Authentic yellow painted steel rims from yt4_hq.jpg!
-    roughness: 0.45,
-    metalness: 0.35
-  })
-  const hubMat = new THREE.MeshStandardMaterial({
-    color: 0x3b3526,
-    roughness: 0.5,
-    metalness: 0.65
-  })
+  const { tireMat, rimYellowMat, hubMat } = mats
 
   const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 22), tireMat)
   tire.rotation.z = Math.PI / 2
@@ -343,27 +326,21 @@ export function createAnimoTruck(): AnimoTruck {
     opacity: 0.42
   })
 
-  // Textured materials from real El Ánimo truck references
-  const leftDoorMat = new THREE.MeshStandardMaterial({
+  // Textured materials from real El Ánimo truck references (shared between left & right sides)
+  const doorMat = new THREE.MeshStandardMaterial({
     map: createDoorTexture(false),
     roughness: 0.4,
     metalness: 0.14
   })
-  const rightDoorMat = new THREE.MeshStandardMaterial({
-    map: createDoorTexture(false),
-    roughness: 0.4,
-    metalness: 0.14
-  })
-  const leftBedMat = new THREE.MeshStandardMaterial({
+  const leftDoorMat = doorMat
+  const rightDoorMat = doorMat
+  const bedMat = new THREE.MeshStandardMaterial({
     map: createBedSideTexture(false),
     roughness: 0.44,
     metalness: 0.14
   })
-  const rightBedMat = new THREE.MeshStandardMaterial({
-    map: createBedSideTexture(false),
-    roughness: 0.44,
-    metalness: 0.14
-  })
+  const leftBedMat = bedMat
+  const rightBedMat = bedMat
   const tailgateMat = new THREE.MeshStandardMaterial({
     map: createTailgateTexture(),
     roughness: 0.42,
@@ -446,7 +423,25 @@ export function createAnimoTruck(): AnimoTruck {
   frontBumper.castShadow = true
   bodyGroup.add(frontBumper)
 
-  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.16, 0.16), darkMetal)
+  // Yellow rear bumper painted with "ECUANIMO" (exact detail from real photo!)
+  const bumperEcuanimoTex = makeCanvasTexture(512, 64, (ctx, w, h) => {
+    ctx.fillStyle = '#f0be04'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#181614'
+    ctx.font = '900 44px "Plus Jakarta Sans", "Arial Black", sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('ECUANIMO', w / 2, h / 2 + 2)
+  })
+  const rearBumperMat = new THREE.MeshStandardMaterial({ map: bumperEcuanimoTex, roughness: 0.48, metalness: 0.15 })
+  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.16, 0.16), [
+    yellowWeathered,
+    yellowWeathered,
+    yellowWeathered,
+    darkMetal,
+    rearBumperMat,
+    yellowWeathered
+  ])
   rearBumper.position.set(0, 0.46, 2.16)
   rearBumper.castShadow = true
   bodyGroup.add(rearBumper)
@@ -704,11 +699,66 @@ export function createAnimoTruck(): AnimoTruck {
     gantry.add(sideLamp)
   }
 
-  // Top yellow crossbar / lightbar housing
-  const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.15, 0.36), yellowWeathered)
+  // Dark weathered wooden/steel toolbox chest inside pickup bed (seen in real photo!)
+  const toolbox = new THREE.Mesh(
+    new THREE.BoxGeometry(1.38, 0.34, 0.48),
+    new THREE.MeshStandardMaterial({ color: 0x453528, roughness: 0.88, metalness: 0.25 })
+  )
+  toolbox.position.set(0, 0.78, 0.76)
+  toolbox.castShadow = true
+  bodyGroup.add(toolbox)
+
+  // Top yellow crossbar painted with "ANIMO" (exact detail from real photo!)
+  const crossbarAnimoTex = makeCanvasTexture(256, 48, (ctx, w, h) => {
+    ctx.fillStyle = '#e8b804'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#181614'
+    ctx.font = '900 38px "Plus Jakarta Sans", "Arial Black", sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('ANIMO', w / 2, h / 2 + 2)
+  })
+  const topBarAnimoMat = new THREE.MeshStandardMaterial({ map: crossbarAnimoTex, roughness: 0.45 })
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.15, 0.36), [
+    yellowWeathered,
+    yellowWeathered,
+    yellowWeathered,
+    yellowWeathered,
+    topBarAnimoMat,
+    topBarAnimoMat
+  ])
   topBar.position.set(0, 1.38, 0)
   topBar.castShadow = true
   gantry.add(topBar)
+
+  // Small Mexican flag mounted on the left side of El Ánimo's tow boom (exact from real photo!)
+  const flagTex = makeCanvasTexture(128, 84, (ctx, w, h) => {
+    ctx.fillStyle = '#006847'
+    ctx.fillRect(0, 0, w / 3, h)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(w / 3, 0, w / 3, h)
+    ctx.fillStyle = '#ce1126'
+    ctx.fillRect((w * 2) / 3, 0, w / 3, h)
+    ctx.fillStyle = '#6c4d28'
+    ctx.beginPath()
+    ctx.arc(w / 2, h / 2, 10, 0, Math.PI * 2)
+    ctx.fill()
+  })
+  const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.72, 6), woodPoleMat())
+  flagPole.position.set(-0.56, 1.66, 0.08)
+  flagPole.rotation.z = 0.22
+  gantry.add(flagPole)
+  const flagCloth = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.42, 0.26),
+    new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.7 })
+  )
+  flagCloth.position.set(-0.76, 1.88, 0.08)
+  flagCloth.rotation.y = 0.25
+  gantry.add(flagCloth)
+
+  function woodPoleMat() {
+    return new THREE.MeshStandardMaterial({ color: 0xa68960, roughness: 0.9 })
+  }
 
   // Flashing amber warning beacons on top of the tow boom
   const beaconMatL = new THREE.MeshStandardMaterial({
@@ -752,24 +802,30 @@ export function createAnimoTruck(): AnimoTruck {
   hook.rotation.z = Math.PI * 0.75
   gantry.add(hook)
 
-  // --- WHEELS (steering front pivots + spinning rear) ---
+  // --- WHEELS (steering front pivots + spinning rear, shared materials) ---
+  const wheelMats: WheelMaterials = {
+    tireMat: new THREE.MeshStandardMaterial({ color: 0x1e1f22, roughness: 0.88, metalness: 0.05 }),
+    rimYellowMat: new THREE.MeshStandardMaterial({ color: 0xdab010, roughness: 0.45, metalness: 0.35 }),
+    hubMat: new THREE.MeshStandardMaterial({ color: 0x3b3526, roughness: 0.5, metalness: 0.65 })
+  }
+
   const frontLeftPivot = new THREE.Group()
   frontLeftPivot.position.set(-0.77, 0.36, -1.34)
-  const wFL = buildWheel()
+  const wFL = buildWheel(wheelMats)
   frontLeftPivot.add(wFL)
   root.add(frontLeftPivot)
 
   const frontRightPivot = new THREE.Group()
   frontRightPivot.position.set(0.77, 0.36, -1.34)
-  const wFR = buildWheel()
+  const wFR = buildWheel(wheelMats)
   frontRightPivot.add(wFR)
   root.add(frontRightPivot)
 
-  const wRL = buildWheel()
+  const wRL = buildWheel(wheelMats)
   wRL.position.set(-0.77, 0.36, 1.24)
   root.add(wRL)
 
-  const wRR = buildWheel()
+  const wRR = buildWheel(wheelMats)
   wRR.position.set(0.77, 0.36, 1.24)
   root.add(wRR)
 
@@ -843,7 +899,15 @@ export function createAnimoTruck(): AnimoTruck {
   }
 
   return {
+    id: 'animo',
     root,
+    hoodCamHeight: 1.82,
+    hoodCamForward: 0.15,
+    chaseDistBase: 9.4,
+    chaseHeightBase: 4.15,
+    colliderRadius: 1.38,
+    maxSpeed: 44.0,
+    minimapColor: '#f7c600',
     bodyGroup,
     frontLeftPivot,
     frontRightPivot,

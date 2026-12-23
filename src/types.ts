@@ -1,3 +1,5 @@
+import type * as THREE from 'three'
+
 export type Vec2 = [number, number]
 
 export interface CityBuilding {
@@ -51,6 +53,31 @@ export interface CityData {
 
 export type TimeOfDay = 'day' | 'sunset' | 'night'
 export type CameraMode = 'chase' | 'hood' | 'orbit'
+export type VehicleId = 'animo' | 'march' | 'qrobus'
+
+export interface VehicleUpdateOpts {
+  dt: number
+  speed: number
+  steer: number
+  braking: boolean
+  honkTimer: number
+  isNight: boolean
+  isSunset: boolean
+  time: number
+}
+
+export interface PlayerVehicle {
+  id: VehicleId
+  root: THREE.Group
+  hoodCamHeight: number
+  hoodCamForward: number
+  chaseDistBase: number
+  chaseHeightBase: number
+  colliderRadius: number
+  maxSpeed: number
+  minimapColor: string
+  update: (opts: VehicleUpdateOpts) => void
+}
 
 export interface TeleportSpot {
   id: string

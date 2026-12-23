@@ -1,10 +1,16 @@
+import type { TimeOfDay, VehicleId } from './types'
+
 export class AnimoAudio {
   private ctx: AudioContext | null = null
   private engineOsc: OscillatorNode | null = null
   private engineSub: OscillatorNode | null = null
   private engineGain: GainNode | null = null
+  private ambientGain: GainNode | null = null
+  private ambientFilter: BiquadFilterNode | null = null
   private muted = false
   private started = false
+  private chirpCooldown = 3.5
+  private lastBumpMs = 0
 
   public unlock() {
     if (this.started) {
@@ -19,13 +25,13 @@ export class AnimoAudio {
     this.ctx = new AudioCtx()
     this.started = true
 
-    // Gentle vintage 4-cylinder pickup engine purr
+    // --- 1. Vehicle Engine Synth ---
     const filter = this.ctx.createBiquadFilter()
     filter.type = 'lowpass'
-    filter.frequency.value = 180
+    filter.frequency.value = 185
 
     const gain = this.ctx.createGain()
-    gain.gain.value = this.muted ? 0 : 0.032
+    gain.gain.value = this.muted ? 0 : 0.028
 
     const osc1 = this.ctx.createOscillator()
     osc1.type = 'sawtooth'
@@ -46,12 +52,52 @@ export class AnimoAudio {
     this.engineOsc = osc1
     this.engineSub = osc2
     this.engineGain = gain
+
+    // --- 2. Natural Querétaro City Ambient Soundscape (distant avenue traffic + breeze) ---
+    const sr = this.ctx.sampleRate
+    const bufLen = sr * 4
+    const noiseBuf = this.ctx.createBuffer(1, bufLen, sr)
+    const ch = noiseBuf.getChannelData(0)
+    let b0 = 0, b1 = 0, b2 = 0
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1
+      b0 = 0.997 * b0 + white * 0.029
+      b1 = 0.985 * b1 + white * 0.032
+      b2 = 0.95 * b2 + white * 0.048
+      ch[i] = (b0 + b1 + b2 + white * 0.012) * 1.4
+    }
+
+    const noiseSrc = this.ctx.createBufferSource()
+    noiseSrc.buffer = noiseBuf
+    noiseSrc.loop = true
+
+    const ambFilter = this.ctx.createBiquadFilter()
+    ambFilter.type = 'bandpass'
+    ambFilter.frequency.value = 340
+    ambFilter.Q.value = 0.65
+
+    const ambGain = this.ctx.createGain()
+    ambGain.gain.value = this.muted ? 0 : 0.042
+
+    noiseSrc.connect(ambFilter)
+    ambFilter.connect(ambGain)
+    ambGain.connect(this.ctx.destination)
+    noiseSrc.start()
+
+    this.ambientFilter = ambFilter
+    this.ambientGain = ambGain
   }
 
   public setMuted(m: boolean) {
     this.muted = m
-    if (this.engineGain && this.ctx) {
-      this.engineGain.gain.setTargetAtTime(m ? 0 : 0.032, this.ctx.currentTime, 0.06)
+    if (this.ctx) {
+      const now = this.ctx.currentTime
+      if (this.engineGain) {
+        this.engineGain.gain.setTargetAtTime(m ? 0 : 0.028, now, 0.06)
+      }
+      if (this.ambientGain) {
+        this.ambientGain.gain.setTargetAtTime(m ? 0 : 0.042, now, 0.08)
+      }
     }
   }
 
@@ -59,27 +105,127 @@ export class AnimoAudio {
     return this.muted
   }
 
-  public updateEngine(speedAbs: number, throttling: boolean) {
-    if (!this.ctx || !this.engineOsc || !this.engineSub || !this.engineGain || this.muted) return
+  private playBirdChirp() {
+    if (!this.ctx || this.muted) return
     const now = this.ctx.currentTime
-    const rpmFactor = Math.min(1, speedAbs / 24)
-    const baseFreq = 44 + rpmFactor * 64 + (throttling ? 10 : 0)
-    this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.08)
-    this.engineSub.frequency.setTargetAtTime(baseFreq * 1.98, now, 0.08)
-    const vol = 0.024 + rpmFactor * 0.025 + (throttling ? 0.01 : 0)
-    this.engineGain.gain.setTargetAtTime(vol, now, 0.08)
+    const notes = Math.random() > 0.45 ? 2 : 3
+    const baseHz = 2400 + Math.random() * 1100
+    for (let i = 0; i < notes; i++) {
+      const start = now + i * (0.11 + Math.random() * 0.05)
+      const dur = 0.075
+      const osc = this.ctx.createOscillator()
+      const gain = this.ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(baseHz, start)
+      osc.frequency.exponentialRampToValueAtTime(baseHz * (1.28 + Math.random() * 0.16), start + dur * 0.45)
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 0.94, start + dur)
+
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(0.012, start + 0.015)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur)
+
+      osc.connect(gain)
+      gain.connect(this.ctx.destination)
+      osc.start(start)
+      osc.stop(start + dur + 0.02)
+    }
   }
 
-  public playHorn() {
+  public playBump(intensity = 0.5) {
+    if (!this.ctx || this.muted) return
+    const nowMs = performance.now()
+    if (nowMs - this.lastBumpMs < 240) return
+    this.lastBumpMs = nowMs
+
+    const now = this.ctx.currentTime
+    const osc = this.ctx.createOscillator()
+    const gain = this.ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(115, now)
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.16)
+    const vol = Math.min(0.16, 0.05 + intensity * 0.1)
+    gain.gain.setValueAtTime(vol, now)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18)
+    osc.connect(gain)
+    gain.connect(this.ctx.destination)
+    osc.start(now)
+    osc.stop(now + 0.2)
+  }
+
+  public updateEngine(
+    speedAbs: number,
+    throttling: boolean,
+    vehicleId: VehicleId = 'animo',
+    timeOfDay: TimeOfDay = 'day',
+    dt = 0.016
+  ) {
+    if (!this.ctx || !this.engineOsc || !this.engineSub || !this.engineGain || this.muted) return
+    const now = this.ctx.currentTime
+    const rpmFactor = Math.min(1, speedAbs / 44)
+
+    let baseFreq = 44 + rpmFactor * 78 + (throttling ? 10 : 0)
+    let subMult = 1.98
+    let baseVol = 0.024
+    if (vehicleId === 'march') {
+      baseFreq = 54 + rpmFactor * 88 + (throttling ? 12 : 0)
+      subMult = 2.0
+      baseVol = 0.018
+    } else if (vehicleId === 'qrobus') {
+      // Deep low diesel bus rumble!
+      baseFreq = 31 + rpmFactor * 46 + (throttling ? 8 : 0)
+      subMult = 1.5
+      baseVol = 0.032
+    }
+
+    this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.08)
+    this.engineSub.frequency.setTargetAtTime(baseFreq * subMult, now, 0.08)
+    const vol = baseVol + rpmFactor * 0.024 + (throttling ? 0.009 : 0)
+    this.engineGain.gain.setTargetAtTime(vol, now, 0.08)
+
+    if (this.ambientGain && this.ambientFilter) {
+      const todMult = timeOfDay === 'night' ? 0.55 : timeOfDay === 'sunset' ? 0.88 : 1.0
+      const windSwirl = Math.sin(now * 0.35) * 55 + Math.sin(now * 0.13) * 35
+      this.ambientFilter.frequency.setTargetAtTime(300 + speedAbs * 7.5 + windSwirl, now, 0.2)
+      this.ambientGain.gain.setTargetAtTime((0.036 + rpmFactor * 0.022) * todMult, now, 0.18)
+    }
+
+    if (timeOfDay !== 'night') {
+      this.chirpCooldown -= dt
+      if (this.chirpCooldown <= 0) {
+        this.chirpCooldown = 4.5 + Math.random() * 6.5
+        if (speedAbs < 28) this.playBirdChirp()
+      }
+    }
+  }
+
+  public playHorn(vehicleId: VehicleId = 'animo') {
     this.unlock()
     if (!this.ctx || this.muted) return
     const now = this.ctx.currentTime
 
-    // Classic cheerful Mexican pickup double-honk ("¡pi-piii!")
-    const notes: [number, number][] = [
+    let notes: [number, number][] = [
       [0, 0.14],
       [0.19, 0.34]
     ]
+    let f1 = 349.2
+    let f2 = 440.0
+    let bpHz = 920
+
+    if (vehicleId === 'march') {
+      notes = [
+        [0, 0.11],
+        [0.16, 0.22]
+      ]
+      f1 = 415.3
+      f2 = 523.25
+      bpHz = 1150
+    } else if (vehicleId === 'qrobus') {
+      // Deep powerful pneumatic Qrobús air horn!
+      notes = [[0, 0.55]]
+      f1 = 185.0
+      f2 = 233.1
+      bpHz = 520
+    }
 
     for (const [offset, dur] of notes) {
       const start = now + offset
@@ -87,22 +233,21 @@ export class AnimoAudio {
 
       const filter = this.ctx.createBiquadFilter()
       filter.type = 'bandpass'
-      filter.frequency.value = 920
+      filter.frequency.value = bpHz
       filter.Q.value = 1.6
 
       const gain = this.ctx.createGain()
       gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(0.11, start + 0.02)
-      gain.gain.setValueAtTime(0.1, end - 0.04)
+      gain.gain.exponentialRampToValueAtTime(vehicleId === 'qrobus' ? 0.14 : 0.11, start + 0.02)
+      gain.gain.setValueAtTime(vehicleId === 'qrobus' ? 0.13 : 0.1, end - 0.04)
       gain.gain.exponentialRampToValueAtTime(0.0001, end)
 
-      // Classic dual-horn interval (F4 + A4 vintage Klaxon)
       const o1 = this.ctx.createOscillator()
       const o2 = this.ctx.createOscillator()
       o1.type = 'sawtooth'
       o2.type = 'sawtooth'
-      o1.frequency.setValueAtTime(349.2, start)
-      o2.frequency.setValueAtTime(440.0, start)
+      o1.frequency.setValueAtTime(f1, start)
+      o2.frequency.setValueAtTime(f2, start)
 
       o1.connect(filter)
       o2.connect(filter)
