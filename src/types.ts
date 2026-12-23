@@ -86,3 +86,29 @@ export interface TeleportSpot {
   z: number
   yaw: number // radians, 0 = facing -Z (north)
 }
+
+export type DenueCategory =
+  | 'comida'
+  | 'cafe'
+  | 'bar'
+  | 'tienda'
+  | 'farmacia'
+  | 'ropa'
+  | 'taller'
+  | 'hotel'
+
+export interface DenueStore {
+  x: number
+  z: number
+  r: number
+  w: number
+  y: number
+  n: string
+  c: DenueCategory
+}
+
+export interface DenueData {
+  source: string
+  count: number
+  stores: DenueStore[]
+}

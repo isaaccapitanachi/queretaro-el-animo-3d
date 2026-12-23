@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import './style.css'
-import type { CameraMode, CityData, PlayerVehicle, TeleportSpot, TimeOfDay, VehicleId } from './types'
+import type { CameraMode, CityData, DenueData, PlayerVehicle, TeleportSpot, TimeOfDay, VehicleId } from './types'
 import { createAnimoTruck } from './truck'
 import { createNissanMarch } from './march'
 import { createPlayableQroBus } from './qrobus'
 import { buildCity } from './city'
 import { createLivingWorld } from './living'
+import { buildDenueStorefronts, type DenueWorld } from './denueStorefronts'
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
 import { createBQElevationTracker, bqUnderBridge, bqUnloc } from './arcosCrossing'
@@ -49,12 +50,16 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const resp = await fetch('./data/queretaro.json')
+  const [resp, denueResp] = await Promise.all([
+    fetch('./data/queretaro.json'),
+    fetch('./data/denue_queretaro.json').catch(() => null)
+  ])
   if (!resp.ok) {
     loaderStatus.textContent = 'Error cargando datos de Querétaro.'
     return
   }
   const cityData = (await resp.json()) as CityData
+  const denueData = denueResp && denueResp.ok ? ((await denueResp.json()) as DenueData) : null
 
   loaderFill.style.width = '68%'
   loaderStatus.textContent = 'Levantando 6,712 edificios y 74 arcos de cantera rosa...'
@@ -274,6 +279,10 @@ async function init() {
 
   const living = createLivingWorld(cityData)
   scene.add(living.group)
+
+  // Real Querétaro businesses from INEGI DENUE (Etapa 4: PS1 signage, awnings & corner-store details)
+  const denueWorld: DenueWorld | null = denueData ? buildDenueStorefronts(denueData) : null
+  if (denueWorld) scene.add(denueWorld.group)
 
   // Selectable Player Vehicles: El Ánimo's Yellow Pickup + 2013 Nissan March (Gris Claro) + QroBus!
   const vehicles: Record<VehicleId, PlayerVehicle> = {
@@ -544,6 +553,7 @@ async function init() {
       city.aqueductGlowMat.emissiveIntensity = 3.2
       for (const l of city.aqueductLights) l.intensity = 195
     }
+    if (denueWorld) denueWorld.setTimeOfDay(mode)
   }
 
   // Camera tracking vectors (initialized early so teleportTo can snap cleanly)
