@@ -4,14 +4,14 @@
   "state": "Querétaro",
   "kind": "game",
   "center": [-100.385, 20.593],
-  "summary": "Recorre el Centro Histórico, Calzada de los Arcos, Bernardo Quintana y Constituyentes a bordo de la camioneta amarilla de El Ánimo.",
+  "summary": "Recorre Los Arcos, Bernardo Quintana, Alameda Hidalgo, Gómez Morín y el Centro Histórico de Querétaro en la camioneta de El Ánimo, un March '13 o un QroBus.",
   "stats": {
-    "edificios": "4,203",
+    "edificios": "6,712",
     "arcos": "74",
     "calles": "1,158"
   },
   "engine": "Three.js + Vite",
-  "live_url": "https://isaaccapitanachi.github.io/queretaro-el-animo-3d/",
+  "live_url": "https://queretaro-el-animo-3d.vercel.app/",
   "repo_url": "https://github.com/isaaccapitanachi/queretaro-el-animo-3d",
   "author": {
     "name": "Isaac Capitanachi",
