@@ -48,6 +48,14 @@ async function init() {
   const boundaryToast = document.getElementById('boundary-toast')!
   const menuBtn = document.getElementById('btn-menu')!
   const hudMenu = document.getElementById('hud-menu')!
+  const hudBackdrop = document.getElementById('hud-backdrop')!
+  const hudSubmenu = document.getElementById('hud-submenu')!
+  const menuValueVehicle = document.getElementById('menu-value-vehicle')!
+  const menuValueTime = document.getElementById('menu-value-time')!
+  const menuValueCamera = document.getElementById('menu-value-camera')!
+  const menuValueRender = document.getElementById('menu-value-render')!
+  const menuValueSpots = document.getElementById('menu-value-spots')!
+  const menuValueAudio = document.getElementById('menu-value-audio')!
   const controlsCloseBtn = document.getElementById('btn-close-controls')!
   const onscreenControlsToggle = document.getElementById('toggle-onscreen-controls') as HTMLInputElement
   const ps1DitherToggle = document.getElementById('toggle-ps1-dither') as HTMLInputElement
@@ -147,6 +155,7 @@ async function init() {
   const applyRenderStyle = (style: RenderStyle) => {
     renderStyle = style
     canvas.classList.toggle('ps1-mode', style === 'ps1')
+    menuValueRender.textContent = style.toUpperCase()
     document.querySelectorAll<HTMLButtonElement>('[data-render]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.render === style)
     })
@@ -533,6 +542,7 @@ async function init() {
     document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
       b.classList.toggle('active', b.dataset.time === mode)
     })
+    menuValueTime.textContent = mode === 'day' ? 'Día' : mode === 'night' ? 'Noche' : 'Atardecer'
 
     if (mode === 'day') {
       skyMat.uniforms.topColor.value.set('#1c5eb8')
@@ -663,10 +673,32 @@ async function init() {
     }
   }
 
+  const updateHudBackdrop = () => {
+    hudBackdrop.hidden = hudMenu.hidden && hudSubmenu.hidden
+  }
+
+  const closeSubmenu = () => {
+    hudSubmenu.hidden = true
+    document.querySelectorAll<HTMLElement>('.submenu-card').forEach((c) => {
+      c.hidden = true
+    })
+    updateHudBackdrop()
+  }
+
+  const showSubmenu = (key: string) => {
+    document.querySelectorAll<HTMLElement>('.submenu-card').forEach((c) => {
+      c.hidden = c.dataset.card !== key
+    })
+    hudSubmenu.hidden = false
+    updateHudBackdrop()
+  }
+
   const setHudMenuOpen = (open: boolean) => {
     hudMenu.hidden = !open
     menuBtn.classList.toggle('active', open)
     menuBtn.setAttribute('aria-expanded', String(open))
+    if (!open) closeSubmenu()
+    updateHudBackdrop()
   }
 
   const teleportTo = (spotId: string) => {
@@ -689,10 +721,11 @@ async function init() {
     snapCameraToVehicle()
     locationLabel.textContent = city.getStreetAt(vehicle.x, vehicle.z)
 
-    document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
       const isSelected = btn.dataset.spot === spotId
       btn.classList.toggle('active', isSelected)
       btn.setAttribute('aria-selected', String(isSelected))
+      if (isSelected && btn.dataset.short) menuValueSpots.textContent = btn.dataset.short
     })
     setHudMenuOpen(false)
   }
@@ -708,6 +741,7 @@ async function init() {
     document.querySelectorAll<HTMLButtonElement>('[data-vehicle]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.vehicle === id)
     })
+    menuValueVehicle.textContent = id === 'animo' ? 'El Ánimo' : id === 'qrobus' ? 'QroBus' : "March '13"
   }
 
   const setCameraMode = (mode: CameraMode) => {
@@ -722,6 +756,8 @@ async function init() {
     document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.cam === mode)
     })
+    menuValueCamera.textContent =
+      mode === 'chase' ? 'Auto' : mode === 'front' ? 'Frente' : mode === 'hood' ? 'Cabina' : 'Aérea'
   }
 
   // --- UI EVENT BINDINGS ---
@@ -729,6 +765,7 @@ async function init() {
     btn.addEventListener('click', () => {
       audio.unlock()
       setVehicle((btn.dataset.vehicle as VehicleId) || 'animo')
+      closeSubmenu()
       btn.blur()
     })
   })
@@ -740,6 +777,7 @@ async function init() {
       document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
         b.classList.toggle('active', b === btn)
       })
+      closeSubmenu()
       btn.blur()
     })
   })
@@ -747,6 +785,7 @@ async function init() {
   document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
     btn.addEventListener('click', () => {
       setCameraMode(btn.dataset.cam as CameraMode)
+      closeSubmenu()
       btn.blur()
     })
   })
@@ -754,9 +793,34 @@ async function init() {
   document.querySelectorAll<HTMLButtonElement>('[data-render]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyRenderStyle((btn.dataset.render as RenderStyle) || 'ps1')
+      closeSubmenu()
       btn.blur()
     })
   })
+
+  document.querySelectorAll<HTMLButtonElement>('[data-submenu]').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    showSubmenu(btn.dataset.submenu || '')
+    btn.blur()
+  })
+})
+
+document.querySelectorAll<HTMLButtonElement>('[data-close-submenu]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    closeSubmenu()
+    btn.blur()
+  })
+})
+
+document.getElementById('btn-resume')!.addEventListener('click', () => {
+  setHudMenuOpen(false)
+})
+
+hudBackdrop.addEventListener('click', () => {
+  if (!hudSubmenu.hidden) closeSubmenu()
+  else setHudMenuOpen(false)
+})
 
   document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -784,7 +848,7 @@ async function init() {
 
   window.addEventListener('click', (e) => {
     const target = e.target as Node
-    if (!hudMenu.contains(target) && !menuBtn.contains(target)) {
+    if (!hudMenu.contains(target) && !hudSubmenu.contains(target) && !menuBtn.contains(target)) {
       setHudMenuOpen(false)
     }
   })
@@ -845,6 +909,7 @@ async function init() {
     const nextMuted = !audio.isMuted()
     audio.setMuted(nextMuted)
     audioBtn.classList.toggle('muted', nextMuted)
+    menuValueAudio.textContent = nextMuted ? 'Silenciado' : 'Activado'
     audioWaves.style.opacity = nextMuted ? '0.2' : '1'
     audioBtn.blur()
   })
