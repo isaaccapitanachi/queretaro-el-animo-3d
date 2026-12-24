@@ -789,6 +789,42 @@ async function init() {
     }
   })
 
+  // Share: copy the production game URL to the clipboard (with a toast confirmation)
+  const shareBtn = document.getElementById('btn-share')!
+  let shareToastTimer: number | undefined
+  shareBtn.addEventListener('click', async () => {
+    const url = 'https://queretaro-en-3d.vercel.app/'
+    let copied = false
+    try {
+      await navigator.clipboard.writeText(url)
+      copied = true
+    } catch {
+      // Fallback for non-secure contexts / older mobile browsers
+      const ta = document.createElement('textarea')
+      ta.value = url
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try {
+        copied = document.execCommand('copy')
+      } catch {
+        copied = false
+      }
+      ta.remove()
+    }
+    shareBtn.classList.toggle('active', copied)
+    boundaryToast.textContent = copied ? 'Enlace copiado · queretaro-en-3d.vercel.app' : 'Copia el enlace: queretaro-en-3d.vercel.app'
+    boundaryToast.classList.add('visible')
+    window.clearTimeout(shareToastTimer)
+    shareToastTimer = window.setTimeout(() => {
+      boundaryToast.classList.remove('visible')
+      shareBtn.classList.remove('active')
+      boundaryToast.textContent = 'Límite de la zona construida · Explora el perímetro de Querétaro'
+    }, 1900)
+    shareBtn.blur()
+  })
+
   const audioBtn = document.getElementById('btn-audio')!
   const audioWaves = document.getElementById('audio-waves')!
   audioBtn.addEventListener('click', () => {
