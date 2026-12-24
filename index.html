@@ -38,59 +38,85 @@
         </div>
       </div>
 
-      <!-- Minimal top-left identity -->
+      <!-- Top-left identity (Drive Slovenia style: plain text, no card) -->
       <header class="hud-title">
-        <div class="title-pill">
-          <span class="title-accent" aria-hidden="true"></span>
-          <div>
-            <h1 class="brand-name">Querétaro 3D</h1>
-            <p class="brand-sub" id="location-label">Calzada de los Arcos · Centro</p>
-          </div>
-        </div>
+        <h1 class="brand-name">
+          <svg class="brand-mark" viewBox="0 0 30 20" width="28" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M1 3.5H29M3 18V10a5.5 5.5 0 0 1 11 0v8M16 18V10a5.5 5.5 0 0 1 11 0v8" />
+          </svg>
+          Querétaro <span>3D</span>
+        </h1>
+        <p class="brand-sub">
+          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z" /><circle cx="12" cy="11" r="2.2" />
+          </svg>
+          <span id="location-label">Calzada de los Arcos · Centro</span>
+          <span class="brand-sep" aria-hidden="true">·</span>
+          <span id="brand-time">Atardecer</span>
+        </p>
       </header>
 
-      <!-- Top-right quick controls (Vehicle, Time & Camera) -->
+      <!-- Top-right: single outline menu button; every setting lives in the dropdown -->
       <div class="hud-top-right">
+        <button type="button" id="btn-menu" class="icon-btn hud-menu-btn" title="Ajustes (vehículo, hora, cámara, estilo, ir a, controles)" aria-label="Menú de ajustes" aria-expanded="false" aria-controls="hud-menu">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" />
+            <circle cx="15" cy="7" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="17" r="2" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Settings dropdown: vehicle, time, camera, PS1/HD, spots, audio & keyboard controls -->
+      <section id="hud-menu" class="hud-menu controls-popover" aria-label="Ajustes del juego" hidden>
+        <div class="controls-head">
+          <h2>Ajustes</h2>
+          <button type="button" id="btn-close-controls" class="controls-close" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="menu-section-label">Vehículo</div>
         <div class="seg-group" role="group" aria-label="Vehículo">
           <button type="button" class="seg-btn active" data-vehicle="animo" title="Camioneta amarilla de El Ánimo (V)">El Ánimo</button>
           <button type="button" class="seg-btn" data-vehicle="march" title="Nissan March 2013 gris claro (V)">March '13</button>
           <button type="button" class="seg-btn" data-vehicle="qrobus" title="Autobús QroBus de Querétaro (V)">QroBus</button>
         </div>
+        <div class="menu-section-label">Hora del día</div>
         <div class="seg-group" role="group" aria-label="Hora del día">
           <button type="button" class="seg-btn" data-time="day" title="Día soleado">Día</button>
           <button type="button" class="seg-btn active" data-time="sunset" title="Atardecer morado-naranja sobre cantera rosa">Atardecer</button>
           <button type="button" class="seg-btn" data-time="night" title="Noche violeta con Los Arcos iluminados">Noche</button>
         </div>
+        <div class="menu-section-label">Cámara</div>
         <div class="seg-group" role="group" aria-label="Cámara">
           <button type="button" class="seg-btn active" data-cam="chase" title="Cámara persecución (C)">Auto</button>
           <button type="button" class="seg-btn" data-cam="front" title="Vista frontal del vehículo (C)">Frente</button>
           <button type="button" class="seg-btn" data-cam="hood" title="Vista desde cabina (C)">Cabina</button>
           <button type="button" class="seg-btn" data-cam="orbit" title="Vista aérea libre (C)">Aérea</button>
         </div>
+        <div class="menu-section-label">Estilo de render</div>
         <div class="seg-group" role="group" aria-label="Estilo de render">
           <button type="button" class="seg-btn active" data-render="ps1" title="Render retro PS1 640×360 con NearestFilter (P)">PS1</button>
           <button type="button" class="seg-btn" data-render="hd" title="Render nítido HD original (P)">HD</button>
         </div>
-        <button type="button" id="btn-audio" class="icon-btn" title="Activar/silenciar sonido" aria-label="Sonido">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <div class="menu-section-label">Ir a</div>
+        <div class="spot-menu-static" role="listbox" aria-label="Locaciones de Querétaro">
+          <button type="button" class="spot-option active" role="option" aria-selected="true" data-spot="arcos" data-short="Los Arcos"><span>Los Arcos</span><small>Calzada de los Arcos</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="bq" data-short="B. Quintana"><span>B. Quintana</span><small>Puente · Explanada de los Arcos</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="bqsur" data-short="Explanada"><span>Explanada</span><small>Deprimido · Fuente de los Arcos</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="tanque" data-short="El Tanque"><span>El Tanque</span><small>Glorieta · Zaragoza</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="mirador" data-short="Mirador"><span>Mirador</span><small>Loma de Sangremal</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="cruz" data-short="La Cruz"><span>La Cruz</span><small>Templo y Plaza Fundadores</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="armas" data-short="Plaza de Armas"><span>Plaza de Armas</span><small>Centro Histórico</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="zenea" data-short="Jardín Zenea"><span>Jardín Zenea</span><small>San Francisco · Centro</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="alameda" data-short="Alameda · Gómez Morín"><span>Alameda · Gómez Morín</span><small>Av. Constituyentes</small></button>
+          <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="mercado" data-short="Mercado Cruz"><span>Mercado Cruz</span><small>Barrio de la Cruz</small></button>
+        </div>
+        <button type="button" id="btn-audio" class="menu-row-btn" title="Activar/silenciar sonido" aria-label="Sonido">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M11 5 6 9H2v6h4l5 4V5Z" />
             <path id="audio-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
           </svg>
+          <span>Sonido</span>
         </button>
-        <button type="button" id="btn-controls" class="icon-btn" title="Controles web y atajos" aria-label="Controles" aria-expanded="false" aria-controls="controls-popover">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="2" y="6" width="20" height="12" rx="3" />
-            <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
-          </svg>
-        </button>
-      </div>
-
-      <!-- Controls popover for web & touch -->
-      <section id="controls-popover" class="controls-popover" aria-label="Controles de manejo" hidden>
-        <div class="controls-head">
-          <h2>Controles Web</h2>
-          <button type="button" id="btn-close-controls" class="controls-close" aria-label="Cerrar">✕</button>
-        </div>
+        <div class="menu-section-label">Controles de teclado</div>
         <ul class="controls-list">
           <li><span>Acelerar / Reversa / Girar</span><span><kbd>WASD</kbd> o <kbd>↑↓←→</kbd></span></li>
           <li><span>Claxon y saludo ¡ÁNIMO!</span><span><kbd>Espacio</kbd> o <kbd>H</kbd></span></li>
@@ -134,53 +160,6 @@
             <span id="heading-readout">O</span>
           </div>
         </div>
-        <div class="spot-dropdown" id="spot-dropdown">
-          <button type="button" id="spot-dropdown-btn" class="spot-trigger" aria-haspopup="listbox" aria-expanded="false">
-            <span class="spot-trigger-pin" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z" />
-                <circle cx="12" cy="11" r="2.2" />
-              </svg>
-            </span>
-            <span class="spot-trigger-text">
-              <small>Ir a</small>
-              <strong id="spot-current-name">Los Arcos</strong>
-            </span>
-            <span class="spot-chevron" aria-hidden="true">▴</span>
-          </button>
-          <div class="spot-menu" id="spot-menu" role="listbox" aria-label="Locaciones de Querétaro" hidden>
-            <button type="button" class="spot-option active" role="option" aria-selected="true" data-spot="arcos" data-short="Los Arcos">
-              <span>Los Arcos</span><small>Calzada de los Arcos</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="bq" data-short="B. Quintana">
-              <span>B. Quintana</span><small>Puente · Explanada de los Arcos</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="bqsur" data-short="Explanada">
-              <span>Explanada</span><small>Deprimido · Fuente de los Arcos</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="tanque" data-short="El Tanque">
-              <span>El Tanque</span><small>Glorieta · Zaragoza</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="mirador" data-short="Mirador">
-              <span>Mirador</span><small>Loma de Sangremal</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="cruz" data-short="La Cruz">
-              <span>La Cruz</span><small>Templo y Plaza Fundadores</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="armas" data-short="Plaza de Armas">
-              <span>Plaza de Armas</span><small>Centro Histórico</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="zenea" data-short="Jardín Zenea">
-              <span>Jardín Zenea</span><small>San Francisco · Centro</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="alameda" data-short="Alameda · Gómez Morín">
-              <span>Alameda · Gómez Morín</span><small>Av. Constituyentes</small>
-            </button>
-            <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="mercado" data-short="Mercado Cruz">
-              <span>Mercado Cruz</span><small>Barrio de la Cruz</small>
-            </button>
-          </div>
-        </div>
       </aside>
 
       <!-- Subtle perimeter toast -->
@@ -193,9 +172,6 @@
         <button type="button" id="btn-animo" class="animo-cta" title="Tocar claxon y gritar ¡ÁNIMO! (Espacio)">
           ¡ÁNIMO!
         </button>
-        <div class="keys-hint" aria-label="Controles de teclado">
-          <kbd>WASD</kbd> / <kbd>↑↓←→</kbd> manejar · <kbd>Espacio</kbd> claxon · <kbd>V</kbd> auto · <kbd>C</kbd> cámara
-        </div>
       </div>
 
       <!-- Touch driving controls (shown on coarse pointers / narrow screens) -->

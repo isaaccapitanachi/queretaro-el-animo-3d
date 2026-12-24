@@ -46,12 +46,9 @@ async function init() {
   const headingReadout = document.getElementById('heading-readout')!
   const minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement
   const boundaryToast = document.getElementById('boundary-toast')!
-  const spotDropdown = document.getElementById('spot-dropdown')!
-  const spotDropdownBtn = document.getElementById('spot-dropdown-btn')!
-  const spotMenu = document.getElementById('spot-menu')!
-  const spotCurrentName = document.getElementById('spot-current-name')!
-  const controlsBtn = document.getElementById('btn-controls')!
-  const controlsPopover = document.getElementById('controls-popover')!
+  const brandTimeEl = document.getElementById('brand-time')!
+  const menuBtn = document.getElementById('btn-menu')!
+  const hudMenu = document.getElementById('hud-menu')!
   const controlsCloseBtn = document.getElementById('btn-close-controls')!
   const onscreenControlsToggle = document.getElementById('toggle-onscreen-controls') as HTMLInputElement
   const ps1DitherToggle = document.getElementById('toggle-ps1-dither') as HTMLInputElement
@@ -535,6 +532,7 @@ async function init() {
     document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
       b.classList.toggle('active', b.dataset.time === mode)
     })
+    brandTimeEl.textContent = mode === 'day' ? 'Día' : mode === 'night' ? 'Noche' : 'Atardecer'
 
     if (mode === 'day') {
       skyMat.uniforms.topColor.value.set('#1c5eb8')
@@ -665,16 +663,10 @@ async function init() {
     }
   }
 
-  const setSpotMenuOpen = (open: boolean) => {
-    spotDropdown.classList.toggle('open', open)
-    spotDropdownBtn.setAttribute('aria-expanded', String(open))
-    spotMenu.hidden = !open
-  }
-
-  const setControlsOpen = (open: boolean) => {
-    controlsPopover.hidden = !open
-    controlsBtn.classList.toggle('active', open)
-    controlsBtn.setAttribute('aria-expanded', String(open))
+  const setHudMenuOpen = (open: boolean) => {
+    hudMenu.hidden = !open
+    menuBtn.classList.toggle('active', open)
+    menuBtn.setAttribute('aria-expanded', String(open))
   }
 
   const teleportTo = (spotId: string) => {
@@ -701,11 +693,8 @@ async function init() {
       const isSelected = btn.dataset.spot === spotId
       btn.classList.toggle('active', isSelected)
       btn.setAttribute('aria-selected', String(isSelected))
-      if (isSelected && btn.dataset.short) {
-        spotCurrentName.textContent = btn.dataset.short
-      }
     })
-    setSpotMenuOpen(false)
+    setHudMenuOpen(false)
   }
 
   const animoBtn = document.getElementById('btn-animo')!
@@ -772,12 +761,6 @@ async function init() {
     })
   })
 
-  spotDropdownBtn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    setSpotMenuOpen(spotMenu.hidden)
-    spotDropdownBtn.blur()
-  })
-
   document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation()
@@ -787,14 +770,14 @@ async function init() {
     })
   })
 
-  controlsBtn.addEventListener('click', (e) => {
+  menuBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    setControlsOpen(controlsPopover.hidden)
-    controlsBtn.blur()
+    setHudMenuOpen(hudMenu.hidden)
+    menuBtn.blur()
   })
 
   controlsCloseBtn.addEventListener('click', () => {
-    setControlsOpen(false)
+    setHudMenuOpen(false)
   })
 
   onscreenControlsToggle.addEventListener('change', () => {
@@ -804,11 +787,8 @@ async function init() {
 
   window.addEventListener('click', (e) => {
     const target = e.target as Node
-    if (!spotDropdown.contains(target)) {
-      setSpotMenuOpen(false)
-    }
-    if (!controlsPopover.contains(target) && !controlsBtn.contains(target)) {
-      setControlsOpen(false)
+    if (!hudMenu.contains(target) && !menuBtn.contains(target)) {
+      setHudMenuOpen(false)
     }
   })
 
@@ -839,8 +819,8 @@ async function init() {
     keys.add(code)
 
     if (code === 'Escape') {
-      setSpotMenuOpen(false)
-      setControlsOpen(false)
+      setHudMenuOpen(false)
+      setHudMenuOpen(false)
     } else if ((code === 'Space' || code === 'KeyH') && !e.repeat) {
       triggerAnimoShout()
     } else if (code === 'KeyV' && !e.repeat) {
