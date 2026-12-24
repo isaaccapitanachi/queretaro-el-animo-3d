@@ -1206,7 +1206,7 @@ async function init() {
     const kmh = Math.round(Math.abs(vehicle.speed) * 3.6)
     speedReadout.textContent = `${kmh} km/h`
     headingReadout.textContent = headingToCompass(vehicle.yaw)
-    minimap.update(vehicle.x, vehicle.z, vehicle.yaw, activeVehicle.minimapColor)
+    minimap.update(vehicle.x, vehicle.z, vehicle.yaw)
 
     districtTimer += dt
     if (districtTimer > 0.25) {

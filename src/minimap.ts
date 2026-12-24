@@ -134,33 +134,62 @@ export class CityMinimap {
     drawLabel('LOS ARCOS', 1020, -245, '#8f3a2a', -26, -7)
   }
 
-  public update(x: number, z: number, yaw: number, markerColor = '#f7c600') {
+  public update(x: number, z: number, yaw: number) {
     const ctx = this.ctx
-    ctx.drawImage(this.baseCanvas, 0, 0)
+    const w = this.canvas.width
+    const h = this.canvas.height
+    const cx = w / 2
+    const cy = h / 2
 
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.fillStyle = '#f3eee6'
+    ctx.fillRect(0, 0, w, h)
+
+    // Player-centred, zoomed viewport (~600 m across) rotated so the heading points up,
+    // Drive Slovenia style. The base map is drawn scaled around the vehicle position.
     const [px, py] = this.toCanvas(x, z)
+    const fwdAngle = Math.atan2(-Math.cos(yaw), -Math.sin(yaw))
+    const rot = -Math.PI / 2 - fwdAngle
+    const scale = 4.6
 
-    // Soft location halo + crisp directional vehicle arrow
     ctx.save()
-    ctx.translate(px, py)
     ctx.beginPath()
-    ctx.arc(0, 0, 8.5, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(20, 18, 16, 0.14)'
-    ctx.fill()
+    ctx.arc(cx, cy, w / 2, 0, Math.PI * 2)
+    ctx.clip()
+    ctx.translate(cx, cy)
+    ctx.rotate(rot)
+    ctx.scale(scale, scale)
+    ctx.translate(-px, -py)
+    ctx.drawImage(this.baseCanvas, 0, 0)
+    ctx.restore()
 
-    const angle = Math.atan2(-Math.cos(yaw), -Math.sin(yaw))
-    ctx.rotate(angle)
+    // North marker riding the edge of the circle as the map rotates
+    const na = -Math.PI / 2 + rot
+    const nr = w / 2 - 17
+    ctx.save()
+    ctx.font = `800 ${Math.round(w * 0.045)}px "Plus Jakarta Sans", sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = 3
+    ctx.strokeStyle = 'rgba(243, 238, 230, 0.9)'
+    ctx.strokeText('N', cx + Math.cos(na) * nr, cy + Math.sin(na) * nr)
+    ctx.fillStyle = '#8f3a2a'
+    ctx.fillText('N', cx + Math.cos(na) * nr, cy + Math.sin(na) * nr)
+    ctx.restore()
 
+    // Fixed up-pointing vehicle arrow at the centre
+    ctx.save()
+    ctx.translate(cx, cy)
     ctx.beginPath()
-    ctx.moveTo(7.2, 0)
-    ctx.lineTo(-5.2, -4.5)
-    ctx.lineTo(-3.0, 0)
-    ctx.lineTo(-5.2, 4.5)
+    ctx.moveTo(0, -13)
+    ctx.lineTo(8, 9)
+    ctx.lineTo(0, 4.5)
+    ctx.lineTo(-8, 9)
     ctx.closePath()
-    ctx.fillStyle = markerColor
+    ctx.fillStyle = '#ffffff'
     ctx.fill()
-    ctx.lineWidth = 1.5
-    ctx.strokeStyle = '#141210'
+    ctx.lineWidth = 2.2
+    ctx.strokeStyle = 'rgba(20, 18, 16, 0.9)'
     ctx.stroke()
     ctx.restore()
   }

@@ -487,14 +487,16 @@ body,
   z-index: 24;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 204px;
+  align-items: center;
+  gap: 5px;
+  width: 192px;
 }
 
 .minimap-frame {
-  width: 204px;
-  padding: 4px 4px 6px;
-  border-radius: 14px;
+  width: 188px;
+  height: 188px;
+  padding: 5px;
+  border-radius: 50%;
   background: var(--glass);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -504,19 +506,21 @@ body,
 
 #minimap {
   display: block;
-  width: 196px;
-  height: 128px;
-  border-radius: 10px;
+  width: 176px;
+  height: 176px;
+  border-radius: 50%;
   background: #f3ede2;
 }
 
 .minimap-meta {
   display: flex;
   justify-content: space-between;
-  padding: 4px 6px 0;
+  width: 168px;
+  padding: 0 4px;
   font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--muted);
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
   font-variant-numeric: tabular-nums;
 }
 
@@ -725,15 +729,19 @@ body.force-touch .touch-controls {
     bottom: 92px;
   }
   .hud-map {
-    width: 156px;
+    width: 152px;
     bottom: 28px;
   }
   .minimap-frame {
-    width: 156px;
+    width: 148px;
+    height: 148px;
   }
   #minimap {
-    width: 148px;
-    height: 96px;
+    width: 138px;
+    height: 138px;
+  }
+  .minimap-meta {
+    width: 132px;
   }
   .seg-btn {
     padding: 0.34rem 0.5rem;
