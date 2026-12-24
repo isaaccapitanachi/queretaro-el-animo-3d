@@ -119,6 +119,8 @@ export interface QrobusStop {
   x: number
   z: number
   yaw: number
+  /** Shelter orientation: local +Z (open side) faces the road. Falls back to yaw when absent. */
+  face?: number
   routes: string[]
 }
 

@@ -83,12 +83,17 @@ def main():
         sx, sz = px + perp_x * EDGE_OFFSET, pz + perp_z * EDGE_OFFSET
         # Local +X along the road after rotation.y = yaw (three.js: X -> (cos, 0, -sin))
         yaw = math.atan2(-dz, dx)
+        # Shelter group yaw: local +Z must face the road (open side toward traffic);
+        # three.js maps local +Z to (sin(face), 0, cos(face)), hence atan2(x, z) of the road-ward unit vector.
+        toward_road_x, toward_road_z = -perp_x, -perp_z
+        face = math.atan2(toward_road_x, toward_road_z)
         candidates[s['stop_id']] = {
             'code': s['stop_code'].strip(),
             'name': s['stop_name'].strip(),
             'x': round(sx, 2),
             'z': round(sz, 2),
             'yaw': round(yaw, 3),
+            'face': round(face, 3),
             '_routes': Counter(),
         }
 
