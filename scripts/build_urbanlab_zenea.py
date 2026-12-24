@@ -175,13 +175,14 @@ def main() -> None:
         keep_polys.append(p)
     keep_union = unary_union(keep_polys)
 
-    # Build major road mask only to double-check no polygon spills into a drivable carriageway
+    # Build road & pedestrian andador clearance mask so no building clips across a street or walkway
     major_road_buffers = []
     for r in city["roads"]:
-        if r["k"] not in ("T", "P", "S"):
+        if r["k"] not in ("T", "P", "S", "R", "L", "D"):
             continue
         ls = LineString(r["p"])
-        major_road_buffers.append(ls.buffer(r["w"] * 0.42, cap_style=2, join_style=2))
+        mult = 0.43 if r["k"] == "D" else 0.42
+        major_road_buffers.append(ls.buffer(r["w"] * mult, cap_style=2, join_style=2))
     major_roads_union = unary_union(major_road_buffers) if major_road_buffers else Polygon()
 
     # 4. Load Construcciones and Predios inside pilot_union

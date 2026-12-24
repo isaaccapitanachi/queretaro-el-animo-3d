@@ -786,7 +786,8 @@ function buildBuildingsMeshes(
       if (gy > maxCornerY) maxCornerY = gy
     }
     const baseY = minCornerY - 1.8
-    const topRoofY = maxCornerY + h
+    const groundY = maxCornerY + 0.08
+    const topRoofY = groundY + h
 
     // Parapet / cornice band dimensions for a complete colonial roofline
     const pretilH = 0.48
@@ -815,12 +816,12 @@ function buildBuildingsMeshes(
       const bays = Math.max(1, Math.round(len / 4.0))
       const u1 = bays * 0.25
 
-      // Main facade wall (baseY .. topRoofY)
+      // Main facade wall (groundY .. topRoofY) so ground-floor doors & shutters sit at street level
       wallPos.push(
-        p0[0], baseY, p0[1],
-        p1[0], baseY, p1[1],
+        p0[0], groundY, p0[1],
+        p1[0], groundY, p1[1],
         p1[0], topRoofY, p1[1],
-        p0[0], baseY, p0[1],
+        p0[0], groundY, p0[1],
         p1[0], topRoofY, p1[1],
         p0[0], topRoofY, p0[1]
       )
@@ -835,6 +836,28 @@ function buildBuildingsMeshes(
         0, 0,
         u1, vTop,
         0, vTop
+      )
+
+      // Buried stone zócalo foundation skirt (baseY .. groundY) using pure stone plinth band (v = 0.01..0.07)
+      wallPos.push(
+        p0[0], baseY, p0[1],
+        p1[0], baseY, p1[1],
+        p1[0], groundY, p1[1],
+        p0[0], baseY, p0[1],
+        p1[0], groundY, p1[1],
+        p0[0], groundY, p0[1]
+      )
+      for (let k = 0; k < 6; k++) {
+        wallNorm.push(nx, 0, nz)
+        wallCol.push(tmpCol.r, tmpCol.g, tmpCol.b)
+      }
+      wallUv.push(
+        0, 0.01,
+        u1, 0.01,
+        u1, 0.07,
+        0, 0.01,
+        u1, 0.07,
+        0, 0.07
       )
 
       // Projecting colonial stone cornice & parapet rim (topRoofY .. topRoofY + pretilH)
