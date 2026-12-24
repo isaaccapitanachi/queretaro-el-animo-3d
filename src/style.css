@@ -489,12 +489,12 @@ body,
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  width: 192px;
+  width: 156px;
 }
 
 .minimap-frame {
-  width: 188px;
-  height: 188px;
+  width: 152px;
+  height: 152px;
   padding: 5px;
   border-radius: 50%;
   background: var(--glass);
@@ -506,8 +506,8 @@ body,
 
 #minimap {
   display: block;
-  width: 176px;
-  height: 176px;
+  width: 140px;
+  height: 140px;
   border-radius: 50%;
   background: #f3ede2;
 }
@@ -515,7 +515,7 @@ body,
 .minimap-meta {
   display: flex;
   justify-content: space-between;
-  width: 168px;
+  width: 136px;
   padding: 0 4px;
   font-size: 0.72rem;
   font-weight: 800;
@@ -729,19 +729,19 @@ body.force-touch .touch-controls {
     bottom: 92px;
   }
   .hud-map {
-    width: 152px;
+    width: 128px;
     bottom: 28px;
   }
   .minimap-frame {
-    width: 148px;
-    height: 148px;
+    width: 124px;
+    height: 124px;
   }
   #minimap {
-    width: 138px;
-    height: 138px;
+    width: 114px;
+    height: 114px;
   }
   .minimap-meta {
-    width: 132px;
+    width: 112px;
   }
   .seg-btn {
     padding: 0.34rem 0.5rem;

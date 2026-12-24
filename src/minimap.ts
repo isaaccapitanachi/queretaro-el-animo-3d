@@ -14,19 +14,24 @@ export class CityMinimap {
   private minZ = -670
   private maxZ = 860
 
+  // Base map is rendered at 4× the display resolution so the zoomed, player-centred
+  // viewport samples it at ~1:1 instead of magnifying a low-resolution raster.
+  private static readonly BASE_SUPERSAMPLE = 4
+
   constructor(canvas: HTMLCanvasElement, data: CityData) {
     this.canvas = canvas
     this.ctx = canvas.getContext('2d')!
     this.baseCanvas = document.createElement('canvas')
-    this.baseCanvas.width = canvas.width
-    this.baseCanvas.height = canvas.height
+    this.baseCanvas.width = canvas.width * CityMinimap.BASE_SUPERSAMPLE
+    this.baseCanvas.height = canvas.height * CityMinimap.BASE_SUPERSAMPLE
     this.renderBase(data)
   }
 
+  /** World → base-map pixel coordinates (the high-resolution offscreen map). */
   private toCanvas(x: number, z: number): [number, number] {
     const u = (x - this.minX) / (this.maxX - this.minX)
     const v = (z - this.minZ) / (this.maxZ - this.minZ)
-    return [u * this.canvas.width, v * this.canvas.height]
+    return [u * this.baseCanvas.width, v * this.baseCanvas.height]
   }
 
   private renderBase(data: CityData) {
@@ -45,7 +50,7 @@ export class CityMinimap {
       if (pts.length < 3) continue
       const [bx, by] = this.toCanvas(pts[0][0], pts[0][1])
       if (bx < -4 || bx > w + 4 || by < -4 || by > h + 4) continue
-      ctx.fillRect(bx - 1, by - 1, 2.2, 2.2)
+      ctx.fillRect(bx - 2.2, by - 2.2, 4.4, 4.4)
     }
 
     // Parks (exact rotated Alameda Hidalgo between Zaragoza/Pasteur/Constituyentes/Corregidora)
@@ -71,7 +76,7 @@ export class CityMinimap {
 
     // Minor Centro Histórico streets
     ctx.strokeStyle = 'rgba(105, 96, 86, 0.24)'
-    ctx.lineWidth = 0.75
+    ctx.lineWidth = 2.2
     for (const r of data.roads) {
       if (r.k === 'T' || r.k === 'P' || r.k === 'S') continue
       ctx.beginPath()
@@ -85,7 +90,7 @@ export class CityMinimap {
 
     // Primary avenues (Bernardo Quintana, Constituyentes, Zaragoza, Corregidora, Calzada de los Arcos)
     ctx.strokeStyle = '#6c655e'
-    ctx.lineWidth = 1.7
+    ctx.lineWidth = 4.5
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
     for (const r of data.roads) {
@@ -104,8 +109,8 @@ export class CityMinimap {
     if (aq.length >= 2) {
       ctx.save()
       ctx.strokeStyle = 'rgba(176, 86, 66, 0.72)'
-      ctx.lineWidth = 2.0
-      ctx.setLineDash([2.5, 2.5])
+      ctx.lineWidth = 5
+      ctx.setLineDash([7, 7])
       ctx.beginPath()
       aq.forEach(([x, z], i) => {
         const [cx, cy] = this.toCanvas(x, z)
@@ -117,9 +122,9 @@ export class CityMinimap {
     }
 
     // Crisp minimal neighborhood labels with clean soft halo
-    ctx.font = '800 7.5px "Plus Jakarta Sans", sans-serif'
+    ctx.font = `800 ${Math.round(w * 0.01)}px "Plus Jakarta Sans", sans-serif`
     ctx.lineJoin = 'round'
-    ctx.lineWidth = 2.5
+    ctx.lineWidth = 5
     ctx.strokeStyle = 'rgba(243, 238, 230, 0.94)'
 
     const drawLabel = (text: string, wx: number, wz: number, color: string, ox = 0, oy = 0) => {
@@ -150,7 +155,9 @@ export class CityMinimap {
     const [px, py] = this.toCanvas(x, z)
     const fwdAngle = Math.atan2(-Math.cos(yaw), -Math.sin(yaw))
     const rot = -Math.PI / 2 - fwdAngle
-    const scale = 4.6
+    // ~620 m across the circle; base pixels-per-metre ↔ display pixels-per-metre
+    const viewMeters = 620
+    const scale = (w / viewMeters) / (this.baseCanvas.width / (this.maxX - this.minX))
 
     ctx.save()
     ctx.beginPath()
@@ -181,14 +188,14 @@ export class CityMinimap {
     ctx.save()
     ctx.translate(cx, cy)
     ctx.beginPath()
-    ctx.moveTo(0, -13)
-    ctx.lineTo(8, 9)
-    ctx.lineTo(0, 4.5)
-    ctx.lineTo(-8, 9)
+    ctx.moveTo(0, -21)
+    ctx.lineTo(12, 14)
+    ctx.lineTo(0, 7)
+    ctx.lineTo(-12, 14)
     ctx.closePath()
     ctx.fillStyle = '#ffffff'
     ctx.fill()
-    ctx.lineWidth = 2.2
+    ctx.lineWidth = 3
     ctx.strokeStyle = 'rgba(20, 18, 16, 0.9)'
     ctx.stroke()
     ctx.restore()
