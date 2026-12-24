@@ -1,4 +1,4 @@
-# Querétaro en 3D · El Ánimo
+# Querétaro en 3D · Videojuego
 
 **[Abrir demo en vivo en Vercel ↗](https://queretaro-en-3d.vercel.app/)** · **[Atlas comunitario México 3D ↗](https://coystan.github.io/mexico-3d/)**
 
