@@ -112,3 +112,18 @@ export interface DenueData {
   count: number
   stores: DenueStore[]
 }
+
+export interface QrobusStop {
+  code: string
+  name: string
+  x: number
+  z: number
+  yaw: number
+  routes: string[]
+}
+
+export interface QrobusStopsData {
+  source: string
+  count: number
+  stops: QrobusStop[]
+}

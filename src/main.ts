@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import './style.css'
-import type { CameraMode, CityData, DenueData, PlayerVehicle, TeleportSpot, TimeOfDay, VehicleId } from './types'
+import type { CameraMode, CityData, DenueData, PlayerVehicle, QrobusStopsData, TeleportSpot, TimeOfDay, VehicleId } from './types'
 import { createAnimoTruck } from './truck'
 import { createNissanMarch } from './march'
 import { createPlayableQroBus } from './qrobus'
 import { buildCity, type AerialCityOptions } from './city'
 import { createLivingWorld } from './living'
 import { buildDenueStorefronts, type DenueWorld } from './denueStorefronts'
+import { buildQrobusStops, type QrobusStopsWorld } from './qrobusStops'
 import { buildStreetLife } from './streetLife'
 import { createTerrainSampler, type BuildingHeightsData, type DemData } from './terrain'
 import { AnimoAudio } from './audio'
@@ -65,9 +66,10 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp, demResp, heightsResp, roofsResp, canopyResp, groundTex] = await Promise.all([
+  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, groundTex] = await Promise.all([
     fetch('./data/queretaro.json'),
     fetch('./data/denue_queretaro.json').catch(() => null),
+    fetch('./data/qrobus_stops.json').catch(() => null),
     fetch('./data/queretaro_dem.json').catch(() => null),
     fetch('./data/queretaro_heights.json').catch(() => null),
     fetch('./data/queretaro_roof_colors.json').catch(() => null),
@@ -80,6 +82,8 @@ async function init() {
   }
   const cityData = (await resp.json()) as CityData
   const denueData = denueResp && denueResp.ok ? ((await denueResp.json()) as DenueData) : null
+  const qrobusStopsData =
+    qrobusStopsResp && qrobusStopsResp.ok ? ((await qrobusStopsResp.json()) as QrobusStopsData) : null
   const demData = demResp && demResp.ok ? ((await demResp.json()) as DemData) : null
   const heightsData = heightsResp && heightsResp.ok ? ((await heightsResp.json()) as BuildingHeightsData) : null
   const roofsData = roofsResp && roofsResp.ok ? ((await roofsResp.json()) as { colors?: string[] }) : null
@@ -311,6 +315,12 @@ async function init() {
   const denueWorld: DenueWorld | null = denueData ? buildDenueStorefronts(denueData, terrain.sampleY) : null
   if (denueWorld) scene.add(denueWorld.group)
 
+  // Real QroBus stops from the official AMEQ GTFS feed (procedural sign stage 1)
+  const qrobusStopsWorld: QrobusStopsWorld | null = qrobusStopsData
+    ? buildQrobusStops(qrobusStopsData, terrain.sampleY)
+    : null
+  if (qrobusStopsWorld) scene.add(qrobusStopsWorld.group)
+
   // Calles con vida: CFE/Telmex utility poles & catenary cables, puestos callejeros, papel picado & strollers
   const streetLife = buildStreetLife(cityData, terrain.sampleY)
   scene.add(streetLife.group)
@@ -334,6 +344,7 @@ async function init() {
   applyPs1VertexSnap(city.group)
   applyPs1VertexSnap(living.group)
   if (denueWorld) applyPs1VertexSnap(denueWorld.group)
+  if (qrobusStopsWorld) applyPs1VertexSnap(qrobusStopsWorld.group)
   applyPs1VertexSnap(streetLife.group)
   applyPs1VertexSnap(vehicles.animo.root)
   applyPs1VertexSnap(vehicles.march.root)
