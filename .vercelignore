@@ -1,0 +1,10 @@
+# Local-only artifacts never deployed (same rule as AGENTS.md §5)
+*.mp4
+vista aerea
+refs
+RESUMEN_AVANCE_PS1.md
+dist
+node_modules
+.git
+.vercel
+.env.local
