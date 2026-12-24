@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { CityData, Vec2 } from './types'
+import type { CityData, UrbanLabPilotData, Vec2 } from './types'
 import {
   bqLoc,
   createGroundGeometryWithBQHole,
@@ -44,6 +44,7 @@ export interface AerialCityOptions {
   groundTex?: THREE.Texture
   roofColors?: string[]
   canopyTrees?: Vec2[]
+  urbanlabZenea?: UrbanLabPilotData
 }
 
 export interface CityWorld {
@@ -529,7 +530,8 @@ function buildBuildingsMeshes(
   colliders: ColliderShape[],
   facadeTex: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture },
   sampleY: (x: number, z: number) => number,
-  roofColors?: string[]
+  roofColors?: string[],
+  urbanlabZenea?: UrbanLabPilotData
 ): {
   wallsMesh: THREE.Mesh
   roofsMesh: THREE.Mesh
@@ -636,11 +638,65 @@ function buildBuildingsMeshes(
     return false
   }
 
+  const skipHistPolys = urbanlabZenea?.skipHistManzanas ?? []
+  const insidePilotBlock = (x: number, z: number): boolean => {
+    for (let i = 0; i < skipHistPolys.length; i++) {
+      if (pointInPolygon(x, z, skipHistPolys[i])) return true
+    }
+    return false
+  }
+
+  interface BuildEntry {
+    pts: Vec2[]
+    holes?: Vec2[][]
+    h: number
+    t: string
+    satHex: string | null
+    skipRoadCheck: boolean
+  }
+
+  const entries: BuildEntry[] = []
   for (let bIdx = 0; bIdx < data.buildings.length; bIdx++) {
     const b = data.buildings[bIdx]
     const pts = b.p
     if (pts.length < 3) continue
-    const h = b.h
+    if (b.t === 'hist' && skipHistPolys.length > 0) {
+      let cx = 0
+      let cz = 0
+      for (const [x, z] of pts) {
+        cx += x
+        cz += z
+      }
+      if (insidePilotBlock(cx / pts.length, cz / pts.length)) continue
+    }
+    entries.push({
+      pts,
+      h: b.h,
+      t: b.t,
+      satHex: roofColors && bIdx < roofColors.length ? roofColors[bIdx] : null,
+      skipRoadCheck: false
+    })
+  }
+
+  if (urbanlabZenea) {
+    for (const ub of urbanlabZenea.buildings) {
+      if (ub.p.length < 3) continue
+      entries.push({
+        pts: ub.p,
+        holes: ub.holes,
+        h: ub.h,
+        t: '',
+        satHex: ub.r || null,
+        skipRoadCheck: true
+      })
+    }
+  }
+
+  for (let eIdx = 0; eIdx < entries.length; eIdx++) {
+    const entry = entries[eIdx]
+    const pts = entry.pts
+    if (pts.length < 3) continue
+    const h = entry.h
 
     let minX = Infinity
     let maxX = -Infinity
@@ -661,26 +717,28 @@ function buildBuildingsMeshes(
 
     // Skip polygons intersecting major avenues (not just the centroid!), the BQ crossing corridor,
     // Alameda interior, raw Qrobús Alameda box, El Tanque cistern, or Hotel Mirabel (iconic models replace them)
-    if (centroidOnMajorRoad(cx, cz)) continue
-    if (polygonOnMajorRoad(pts, minX, maxX, minZ, maxZ)) continue
-    if (shouldSkipBuildingForBQ(b)) continue
-    if (Math.hypot(cx - -204.1, cz - 706.6) < 28) continue
-    if (Math.hypot(cx - data.landmarks.el_tanque[0], cz - data.landmarks.el_tanque[1]) < 34) continue
-    if (Math.hypot(cx - -355.0, cz - 806.1) < 26) continue
-    // Exclude raw duplicate OSM boxes inside Distrito Alameda superblock (replaced by real Blender GLBs + annex)
-    {
-      const daCos = Math.cos(0.362)
-      const daSin = Math.sin(0.362)
-      const daDx = cx + 200
-      const daDz = cz - 750
-      const daU = daDx * daCos - daDz * daSin
-      const daV = daDx * daSin + daDz * daCos
-      const inDistritoAlameda = daU >= -172 && daU <= 125 && daV >= -25 && daV <= 198
-      const isMirabel = daU < -134 && daV < 34
-      if (inDistritoAlameda && !isMirabel) continue
+    if (!entry.skipRoadCheck) {
+      if (centroidOnMajorRoad(cx, cz)) continue
+      if (polygonOnMajorRoad(pts, minX, maxX, minZ, maxZ)) continue
+      if (shouldSkipBuildingForBQ({ p: pts, h, t: entry.t, n: '' })) continue
+      if (Math.hypot(cx - -204.1, cz - 706.6) < 28) continue
+      if (Math.hypot(cx - data.landmarks.el_tanque[0], cz - data.landmarks.el_tanque[1]) < 34) continue
+      if (Math.hypot(cx - -355.0, cz - 806.1) < 26) continue
+      // Exclude raw duplicate OSM boxes inside Distrito Alameda superblock (replaced by real Blender GLBs + annex)
+      {
+        const daCos = Math.cos(0.362)
+        const daSin = Math.sin(0.362)
+        const daDx = cx + 200
+        const daDz = cz - 750
+        const daU = daDx * daCos - daDz * daSin
+        const daV = daDx * daSin + daDz * daCos
+        const inDistritoAlameda = daU >= -172 && daU <= 125 && daV >= -25 && daV <= 198
+        const isMirabel = daU < -134 && daV < 34
+        if (inDistritoAlameda && !isMirabel) continue
+      }
+      const [alx, alz] = worldToAlamedaLocal(cx, cz)
+      if (Math.abs(alx) < ALAMEDA_FRAME.halfW - 4 && Math.abs(alz) < ALAMEDA_FRAME.halfD - 4) continue
     }
-    const [alx, alz] = worldToAlamedaLocal(cx, cz)
-    if (Math.abs(alx) < ALAMEDA_FRAME.halfW - 4 && Math.abs(alz) < ALAMEDA_FRAME.halfD - 4) continue
 
     // Exact 2D polygon collider (NO inflated AABB invisible walls!)
     if (maxX - minX > 2.4 && maxZ - minZ > 2.4 && maxX - minX < 180 && maxZ - minZ < 180) {
@@ -696,9 +754,9 @@ function buildBuildingsMeshes(
 
     // Choose authentic sunlit Querétaro color
     const rnd = hash2(cx * 0.13, cz * 0.17)
-    if (b.t === 'chur' || b.t === 'cath') {
+    if (entry.t === 'chur' || entry.t === 'cath') {
       tmpCol.set('#e5ad95')
-    } else if (b.t === 'civi' || b.t === 'publ' || b.t === 'gove') {
+    } else if (entry.t === 'civi' || entry.t === 'publ' || entry.t === 'gove') {
       tmpCol.set('#e8ba92')
     } else {
       const idx = Math.floor(rnd * (QUERETARO_PALETTE.length - 0.01))
@@ -821,8 +879,10 @@ function buildBuildingsMeshes(
 
     // Triangulate sunken azotea roof inside parapet using satellite Esri roof color when available
     const contour = pts.map(([x, z]) => new THREE.Vector2(x, -z))
-    const tris = THREE.ShapeUtils.triangulateShape(contour, [])
-    const satHex = roofColors && bIdx < roofColors.length ? roofColors[bIdx] : null
+    const holeContours = entry.holes?.map((ring) => ring.map(([x, z]) => new THREE.Vector2(x, -z))) ?? []
+    const allRoofPts = entry.holes ? [...pts, ...entry.holes.flat()] : pts
+    const tris = THREE.ShapeUtils.triangulateShape(contour, holeContours)
+    const satHex = entry.satHex
     const roofColSrc = satHex ? tmpRoofCol.set(satHex) : roofBase
     const rShade = satHex ? 0.85 + rnd * 0.25 : 0.88 + rnd * 0.22
     const rr = Math.min(1, roofColSrc.r * rShade)
@@ -831,9 +891,9 @@ function buildBuildingsMeshes(
 
     const roofY = topRoofY + 0.1
     for (const [ia, ib, ic] of tris) {
-      const va = pts[ia]
-      const vb = pts[ib]
-      const vc = pts[ic]
+      const va = allRoofPts[ia]
+      const vb = allRoofPts[ib]
+      const vc = allRoofPts[ic]
       const crossY = (vb[0] - va[0]) * (vc[1] - va[1]) - (vb[1] - va[1]) * (vc[0] - va[0])
       if (crossY < 0) {
         roofPos.push(va[0], roofY, va[1], vb[0], roofY, vb[1], vc[0], roofY, vc[1])
@@ -2842,7 +2902,8 @@ export function buildCity(
     colliders,
     facadeTex,
     sampleY,
-    aerialOpts?.roofColors
+    aerialOpts?.roofColors,
+    aerialOpts?.urbanlabZenea
   )
   group.add(wallsMesh, roofsMesh, corniceMesh)
 

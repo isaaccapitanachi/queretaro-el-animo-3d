@@ -129,3 +129,20 @@ export interface QrobusStopsData {
   count: number
   stops: QrobusStop[]
 }
+
+export interface UrbanLabBuilding {
+  p: Vec2[]
+  holes?: Vec2[][]
+  h: number
+  r: string
+  m: number
+}
+
+export interface UrbanLabPilotData {
+  source: string
+  zone: string
+  note?: string
+  replacedHistCount: number
+  skipHistManzanas: Vec2[][]
+  buildings: UrbanLabBuilding[]
+}
