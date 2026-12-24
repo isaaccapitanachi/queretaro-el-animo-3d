@@ -789,40 +789,53 @@ async function init() {
     }
   })
 
-  // Share: copy the production game URL to the clipboard (with a toast confirmation)
+  // Share: copy the production game URL to the clipboard right on click (toast confirmation)
   const shareBtn = document.getElementById('btn-share')!
   let shareToastTimer: number | undefined
-  shareBtn.addEventListener('click', async () => {
+  shareBtn.addEventListener('click', () => {
     const url = 'https://queretaro-en-3d.vercel.app/'
+    const showResult = (copied: boolean) => {
+      shareBtn.classList.toggle('active', copied)
+      boundaryToast.textContent = copied ? 'Enlace copiado · queretaro-en-3d.vercel.app' : 'queretaro-en-3d.vercel.app'
+      boundaryToast.classList.add('visible')
+      window.clearTimeout(shareToastTimer)
+      shareToastTimer = window.setTimeout(() => {
+        boundaryToast.classList.remove('visible')
+        shareBtn.classList.remove('active')
+        boundaryToast.textContent = 'Límite de la zona construida · Explora el perímetro de Querétaro'
+      }, 1900)
+      shareBtn.blur()
+    }
+
+    // Synchronous copy first: it must run inside the click gesture on mobile browsers
+    const ta = document.createElement('textarea')
+    ta.value = url
+    ta.setAttribute('readonly', '')
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0.01;font-size:16px;pointer-events:none;'
+    document.body.appendChild(ta)
+    ta.focus()
+    ta.select()
+    ta.setSelectionRange(0, url.length)
     let copied = false
     try {
-      await navigator.clipboard.writeText(url)
-      copied = true
+      copied = document.execCommand('copy')
     } catch {
-      // Fallback for non-secure contexts / older mobile browsers
-      const ta = document.createElement('textarea')
-      ta.value = url
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      try {
-        copied = document.execCommand('copy')
-      } catch {
-        copied = false
-      }
-      ta.remove()
+      copied = false
     }
-    shareBtn.classList.toggle('active', copied)
-    boundaryToast.textContent = copied ? 'Enlace copiado · queretaro-en-3d.vercel.app' : 'Copia el enlace: queretaro-en-3d.vercel.app'
-    boundaryToast.classList.add('visible')
-    window.clearTimeout(shareToastTimer)
-    shareToastTimer = window.setTimeout(() => {
-      boundaryToast.classList.remove('visible')
-      shareBtn.classList.remove('active')
-      boundaryToast.textContent = 'Límite de la zona construida · Explora el perímetro de Querétaro'
-    }, 1900)
-    shareBtn.blur()
+    ta.remove()
+    if (copied) {
+      showResult(true)
+      return
+    }
+    // Second attempt through the async Clipboard API
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(url)
+        .then(() => showResult(true))
+        .catch(() => showResult(false))
+    } else {
+      showResult(false)
+    }
   })
 
   const audioBtn = document.getElementById('btn-audio')!
