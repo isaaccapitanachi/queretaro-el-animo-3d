@@ -46,7 +46,6 @@ async function init() {
   const headingReadout = document.getElementById('heading-readout')!
   const minimapCanvas = document.getElementById('minimap') as HTMLCanvasElement
   const boundaryToast = document.getElementById('boundary-toast')!
-  const brandTimeEl = document.getElementById('brand-time')!
   const menuBtn = document.getElementById('btn-menu')!
   const hudMenu = document.getElementById('hud-menu')!
   const controlsCloseBtn = document.getElementById('btn-close-controls')!
@@ -532,7 +531,6 @@ async function init() {
     document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
       b.classList.toggle('active', b.dataset.time === mode)
     })
-    brandTimeEl.textContent = mode === 'day' ? 'Día' : mode === 'night' ? 'Noche' : 'Atardecer'
 
     if (mode === 'day') {
       skyMat.uniforms.topColor.value.set('#1c5eb8')
@@ -687,7 +685,7 @@ async function init() {
     activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
     activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
     snapCameraToVehicle()
-    locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
+    locationLabel.textContent = city.getStreetAt(vehicle.x, vehicle.z)
 
     document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
       const isSelected = btn.dataset.spot === spotId
@@ -938,7 +936,7 @@ async function init() {
   vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
   activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
   activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
-  locationLabel.textContent = city.getNearestDistrict(vehicle.x, vehicle.z)
+  locationLabel.textContent = city.getStreetAt(vehicle.x, vehicle.z)
   snapCameraToVehicle()
 
   // Hide loader smoothly
@@ -1211,7 +1209,7 @@ async function init() {
     districtTimer += dt
     if (districtTimer > 0.25) {
       districtTimer = 0
-      locationLabel.textContent = city.getNearestDistrict(camFocusX, camFocusZ)
+      locationLabel.textContent = city.getStreetAt(camFocusX, camFocusZ)
     }
 
     if (renderStyle === 'ps1') {

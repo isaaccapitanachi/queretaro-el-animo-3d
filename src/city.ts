@@ -54,6 +54,7 @@ export interface CityWorld {
   aqueductLights: THREE.PointLight[]
   resolveCollision: (x: number, z: number, radius: number) => { x: number; z: number; hit: boolean; hitBoundary: boolean }
   getNearestDistrict: (x: number, z: number) => string
+  getStreetAt: (x: number, z: number) => string
 }
 
 // True rotated Alameda Hidalgo frame aligned with Zaragoza, Pasteur, Constituyentes & Corregidora
@@ -3150,7 +3151,7 @@ export function buildCity(
     { name: 'Catedral · Centro', x: lm.catedral[0], z: lm.catedral[1] }
   ]
 
-  const getNearestDistrict = (x: number, z: number) => {
+  const getNearestZone = (x: number, z: number): string => {
     let bestZone = namedZones[0].name
     let bestZD = Infinity
     for (const zItem of namedZones) {
@@ -3160,8 +3161,11 @@ export function buildCity(
         bestZone = zItem.name
       }
     }
+    return bestZone
+  }
 
-    // Lookup closest real OpenStreetMap street name (works in EVERY Centro Histórico street!)
+  /** Closest real OpenStreetMap street name (works in EVERY Centro Histórico street!) */
+  const findNearestStreet = (x: number, z: number): string => {
     const gx = Math.floor(x / RCELL)
     const gz = Math.floor(z / RCELL)
     let bestStreet = ''
@@ -3184,12 +3188,24 @@ export function buildCity(
         }
       }
     }
+    return bestStreet
+  }
 
+  const getNearestDistrict = (x: number, z: number) => {
+    const bestZone = getNearestZone(x, z)
+    const bestStreet = findNearestStreet(x, z)
     if (bestStreet) {
       if (bestZone.toLowerCase().includes(bestStreet.toLowerCase())) return bestZone
       return `${bestStreet} · ${bestZone}`
     }
     return bestZone
+  }
+
+  /** Only the street the vehicle is on (header subtitle); falls back to the nearest place name off-road. */
+  const getStreetAt = (x: number, z: number): string => {
+    const street = findNearestStreet(x, z)
+    if (street) return street
+    return getNearestZone(x, z).split('·')[0].trim()
   }
 
   return {
@@ -3199,6 +3215,7 @@ export function buildCity(
     aqueductGlowMat: acueducto.glowMat,
     aqueductLights: acueducto.lights,
     resolveCollision,
-    getNearestDistrict
+    getNearestDistrict,
+    getStreetAt
   }
 }

@@ -217,9 +217,6 @@ body,
   flex-shrink: 0;
 }
 
-.brand-sep {
-  opacity: 0.65;
-}
 
 /* Top-right: single outline-only menu button (no fill), settings live in the dropdown */
 .hud-top-right {
