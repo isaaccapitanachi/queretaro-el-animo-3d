@@ -217,6 +217,21 @@ body,
   flex-shrink: 0;
 }
 
+/* Day-part icon next to the street name (mobile header only; icon chosen by body theme class) */
+#brand-time-icon {
+  display: none;
+}
+
+#brand-time-icon svg {
+  display: none;
+}
+
+body.theme-day #brand-time-icon .icon-day,
+body.theme-sunset #brand-time-icon .icon-sunset,
+body.theme-night #brand-time-icon .icon-night {
+  display: block;
+}
+
 
 /* Top-right: single outline-only menu button (no fill), settings live in the dropdown */
 .hud-top-right {
@@ -598,50 +613,6 @@ body,
   transform: translate(-50%, 0);
 }
 
-/* Bottom-right actions — ¡ÁNIMO! button only on touch devices (hidden on PC below) */
-.hud-actions {
-  position: fixed;
-  right: 16px;
-  bottom: 32px;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-/* PC (fine pointer): hide the ¡ÁNIMO! button — horn lives on Espacio/H or the dropdown controls */
-@media (hover: hover) and (pointer: fine) {
-  .hud-actions {
-    display: none;
-  }
-}
-
-.animo-cta {
-  appearance: none;
-  border: 2.5px solid #141210;
-  background: var(--animo-yellow);
-  color: #141210;
-  font-family: var(--font-sans);
-  font-size: 1rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  padding: 0.68rem 1.35rem;
-  border-radius: 999px;
-  box-shadow: 0 5px 0 #141210, 0 12px 24px rgba(0, 0, 0, 0.22);
-  cursor: pointer;
-  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.15s ease;
-}
-
-.animo-cta:hover {
-  background: var(--animo-yellow-hover);
-}
-
-.animo-cta:active {
-  transform: scale(0.97);
-  box-shadow: 0 2px 0 #141210, 0 6px 12px rgba(0, 0, 0, 0.2);
-}
-
 /* Credit line */
 .hud-credit {
   position: fixed;
@@ -667,13 +638,13 @@ body,
   text-decoration: underline;
 }
 
-/* Touch / On-screen web controls */
+/* Touch / On-screen web controls — bottom row of big square buttons (Drive Slovenia mobile) */
 .touch-controls {
   display: none;
   position: fixed;
-  left: 14px;
-  right: 14px;
-  bottom: 92px;
+  left: 12px;
+  right: 12px;
+  bottom: 18px;
   z-index: 25;
   justify-content: space-between;
   pointer-events: none;
@@ -681,9 +652,11 @@ body,
 
 body.force-touch .touch-controls {
   display: flex;
-  left: 236px;
-  right: 170px;
-  bottom: 36px;
+}
+
+/* Keep the minimap clear of the button row when on-screen controls are forced on desktop */
+body.force-touch .hud-map {
+  bottom: 98px;
 }
 
 .touch-cluster {
@@ -694,16 +667,16 @@ body.force-touch .touch-controls {
 
 .touch-btn {
   appearance: none;
-  width: 54px;
-  height: 54px;
-  border-radius: 16px;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
   border: 1.5px solid rgba(20, 18, 16, 0.25);
-  background: rgba(250, 246, 240, 0.85);
+  background: rgba(250, 246, 240, 0.88);
   backdrop-filter: blur(8px);
-  font-size: 1.25rem;
+  font-size: 1.45rem;
   font-weight: 800;
   color: var(--ink);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
   cursor: pointer;
 }
 
@@ -721,34 +694,61 @@ body.force-touch .touch-controls {
   .touch-controls,
   body.force-touch .touch-controls {
     display: flex;
-    left: 14px;
-    right: 14px;
-    bottom: 92px;
+    left: 12px;
+    right: 12px;
+    bottom: 18px;
   }
+  /* Header: no logo/title on mobile — street name + day-part icon only */
+  .hud-title {
+    top: 12px;
+    left: 12px;
+  }
+  .brand-name {
+    display: none;
+  }
+  .brand-sub {
+    font-size: 0.84rem;
+    margin-top: 0;
+  }
+  #brand-time-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--animo-yellow);
+  }
+  .hud-top-right {
+    top: 12px;
+    right: 12px;
+  }
+  /* Minimap above the left button cluster, separated from the controls */
   .hud-map {
-    width: 128px;
-    bottom: 28px;
+    width: 116px;
+    left: 12px;
+    bottom: 98px;
   }
   .minimap-frame {
-    width: 124px;
-    height: 124px;
+    width: 112px;
+    height: 112px;
   }
   #minimap {
-    width: 114px;
-    height: 114px;
+    width: 102px;
+    height: 102px;
   }
   .minimap-meta {
-    width: 112px;
+    width: 102px;
+    font-size: 0.66rem;
   }
   .seg-btn {
     padding: 0.34rem 0.5rem;
     font-size: 0.68rem;
   }
-  .hud-actions {
-    bottom: 162px;
+  /* Barely-there attribution at the very bottom, Drive Slovenia style */
+  .hud-credit {
+    bottom: 3px;
+    font-size: 0.56rem;
+    white-space: nowrap;
   }
-  .spot-menu-static {
-    max-height: 160px;
+  .credit-long {
+    display: none;
   }
 }
 

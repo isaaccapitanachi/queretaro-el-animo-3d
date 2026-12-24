@@ -527,6 +527,8 @@ async function init() {
 
   const applyTimeOfDay = (mode: TimeOfDay) => {
     timeOfDay = mode
+    document.body.classList.toggle('theme-day', mode === 'day')
+    document.body.classList.toggle('theme-sunset', mode === 'sunset')
     document.body.classList.toggle('theme-night', mode === 'night')
     document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
       b.classList.toggle('active', b.dataset.time === mode)
@@ -695,8 +697,6 @@ async function init() {
     setHudMenuOpen(false)
   }
 
-  const animoBtn = document.getElementById('btn-animo')!
-
   const setVehicle = (id: VehicleId) => {
     activeVehicleId = id
     activeVehicle = vehicles[id]
@@ -705,7 +705,6 @@ async function init() {
     vehicles.qrobus.root.visible = id === 'qrobus'
     activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
     activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
-    animoBtn.textContent = id === 'animo' ? '¡ÁNIMO!' : id === 'qrobus' ? 'CLAXON BUS' : 'CLAXON'
     document.querySelectorAll<HTMLButtonElement>('[data-vehicle]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.vehicle === id)
     })
@@ -788,12 +787,6 @@ async function init() {
     if (!hudMenu.contains(target) && !menuBtn.contains(target)) {
       setHudMenuOpen(false)
     }
-  })
-
-  animoBtn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    triggerAnimoShout()
-    animoBtn.blur()
   })
 
   const audioBtn = document.getElementById('btn-audio')!
