@@ -69,7 +69,7 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, groundTex] = await Promise.all([
+  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, urbanlabAlamedaResp, groundTex] = await Promise.all([
     fetch('./data/queretaro.json'),
     fetch('./data/denue_queretaro.json').catch(() => null),
     fetch('./data/qrobus_stops.json').catch(() => null),
@@ -82,6 +82,7 @@ async function init() {
     fetch('./data/urbanlab_centro_oriente.json').catch(() => null),
     fetch('./data/urbanlab_centro_poniente.json').catch(() => null),
     fetch('./data/urbanlab_centro_sur.json').catch(() => null),
+    fetch('./data/urbanlab_alameda_sur.json').catch(() => null),
     new THREE.TextureLoader().loadAsync('./data/queretaro_aerial.jpg').catch(() => undefined)
   ])
   if (!resp.ok) {
@@ -106,12 +107,14 @@ async function init() {
     urbanlabPonienteResp && urbanlabPonienteResp.ok ? ((await urbanlabPonienteResp.json()) as UrbanLabPilotData) : null
   const urbanlabSurData =
     urbanlabSurResp && urbanlabSurResp.ok ? ((await urbanlabSurResp.json()) as UrbanLabPilotData) : null
+  const urbanlabAlamedaData =
+    urbanlabAlamedaResp && urbanlabAlamedaResp.ok ? ((await urbanlabAlamedaResp.json()) as UrbanLabPilotData) : null
   const aerialOpts: AerialCityOptions = {
     groundTex,
     roofColors: roofsData?.colors,
     canopyTrees: canopyData?.trees,
     urbanlabZenea: urbanlabZeneaData ?? undefined,
-    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData].filter((p): p is UrbanLabPilotData => p !== null)
+    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData, urbanlabAlamedaData].filter((p): p is UrbanLabPilotData => p !== null)
   }
 
   const terrain = createTerrainSampler(demData)
