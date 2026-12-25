@@ -36,7 +36,10 @@ from shapely.strtree import STRtree
 from build_urbanlab_zenea import load_transform, sample_aerial_hex
 
 ROOT = Path(__file__).resolve().parent.parent
-CACHE_PKL = ROOT / "refs" / "urbanlab" / "cache_centro.pkl"
+# Prefer the complete-zone DXF extraction (cache_centro.pkl loses most
+# construcciones in this colonia); fall back to the centro cache when absent.
+_mirador_cache = ROOT / "refs" / "urbanlab" / "cache_mirador.pkl"
+CACHE_PKL = _mirador_cache if _mirador_cache.exists() else ROOT / "refs" / "urbanlab" / "cache_centro.pkl"
 CITY_JSON = ROOT / "public" / "data" / "queretaro.json"
 HEIGHTS_JSON = ROOT / "public" / "data" / "queretaro_heights.json"
 AERIAL_JPG = ROOT / "public" / "data" / "queretaro_aerial.jpg"
@@ -134,7 +137,22 @@ def main() -> None:
     cand_union = unary_union(cand_preds)
     print(f"Candidate predios in outline: {len(cand_preds)}")
 
-    # Keep dynamic: special/named OSM buildings intersecting candidate lots
+    # Selection area = outline ∪ old rectangle; constructions inside it are
+    # also generated directly (many lots here have no closed predio polygon,
+    # but their construcciones sí están en el DXF).
+    rect_poly = Polygon([
+        (rect_old[0], rect_old[2]), (rect_old[1], rect_old[2]),
+        (rect_old[1], rect_old[3]), (rect_old[0], rect_old[3]),
+    ])
+    selection_union = unary_union([zone_poly, rect_poly])
+    sel_buffered = selection_union.buffer(5.0, join_style=2)
+    c_polys = [p for p in cons_all if sel_buffered.intersects(p.centroid)]
+    c_tree = STRtree(c_polys)
+    cons_union = unary_union(c_polys) if c_polys else Polygon()
+    sel_union = unary_union([cand_union, cons_union])
+    print(f"Constructions in selection area: {len(c_polys)}")
+
+    # Keep dynamic: special/named OSM buildings intersecting generated lots
     # (churches, chapels, 'roof'/'tipo' shapes, anything named) stay untouched.
     keep_indices: list[int] = []
     keep_polys = []
@@ -144,22 +162,16 @@ def main() -> None:
         bp = Polygon(b["p"])
         if not bp.is_valid:
             bp = bp.buffer(0)
-        if bp.geom_type == "Polygon" and bp.intersects(cand_union):
+        if bp.geom_type == "Polygon" and bp.intersects(sel_union):
             keep_indices.append(i)
             keep_polys.append(bp.buffer(0.25, join_style=2))
     keep_union = unary_union(keep_polys) if keep_polys else Polygon()
     print(f"Kept special OSM buildings: {keep_indices}")
 
-    # Constructions that can belong to candidate lots
-    cand_buffered = cand_union.buffer(5.0, join_style=2)
-    c_polys = [p for p in cons_all if cand_buffered.intersects(p.centroid)]
-    c_tree = STRtree(c_polys)
-    print(f"Constructions near candidates: {len(c_polys)}")
-
-    # Suppression polygons (skip rings): candidate lots buffered, minus
-    # roads/parks/aqueduct/terrace/kept heroes, split into block components.
+    # Suppression polygons (skip rings): generated lots/constructions buffered,
+    # minus roads/parks/aqueduct/terrace/kept heroes, split into block components.
     skip_union = (
-        cand_union.buffer(3.5, join_style=2)
+        sel_union.buffer(3.0, join_style=2)
         .difference(major_roads_union)
         .difference(extra_exclusions)
         .difference(keep_union)
