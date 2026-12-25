@@ -30,8 +30,8 @@ export interface SearchOutput {
 
 // Exact playable perimeter matching city.ts resolveCollision
 const PLAYABLE_X_MIN = -1540
-const PLAYABLE_X_MAX = 1600
-const PLAYABLE_Z_MIN = -920
+const PLAYABLE_X_MAX = 1780
+const PLAYABLE_Z_MIN = -1010
 const PLAYABLE_Z_MAX = 1150
 const BOUNDS_MARGIN = 12
 

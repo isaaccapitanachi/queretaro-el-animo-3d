@@ -3205,15 +3205,14 @@ export function buildCity(
     }
 
     // Constructed playable perimeter, expanded to cover every UrbanLab pilot
-    // (union of generated footprints: x [-1499, 1559], z [-874, 1105]) plus ~40 m
-    // so the surrounding streets stay drivable. The previous wall
-    // (x [-1240, 1500], z [-650, 845], with a diagonal SE cut past Gómez Morín)
-    // blocked driving inside the Centro Sur / Alameda Sur build at Av.
-    // Constituyentes even though buildings continued beyond it.
+    // (union of generated footprints: x [-1499, 1730], z [-965, 1105]) plus
+    // ~40-50 m so the surrounding streets stay drivable. The previous walls
+    // (x [-1240, 1500] z [-650, 845] with SE cut, then x [-1540, 1600]
+    // z [-920, 1150]) blocked driving inside areas already built.
     const preX = rx
     const preZ = rz
-    rx = Math.max(-1540, Math.min(1600, rx))
-    rz = Math.max(-920, Math.min(1150, rz))
+    rx = Math.max(-1540, Math.min(1780, rx))
+    rz = Math.max(-1010, Math.min(1150, rz))
     const hitBoundary = rx !== preX || rz !== preZ
 
     return { x: rx, z: rz, hit, hitBoundary }
