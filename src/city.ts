@@ -45,6 +45,7 @@ export interface AerialCityOptions {
   roofColors?: string[]
   canopyTrees?: Vec2[]
   urbanlabZenea?: UrbanLabPilotData
+  urbanlabPilots?: UrbanLabPilotData[]
 }
 
 export interface CityWorld {
@@ -531,7 +532,8 @@ function buildBuildingsMeshes(
   facadeTex: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture },
   sampleY: (x: number, z: number) => number,
   roofColors?: string[],
-  urbanlabZenea?: UrbanLabPilotData
+  urbanlabZenea?: UrbanLabPilotData,
+  urbanlabPilots?: UrbanLabPilotData[]
 ): {
   wallsMesh: THREE.Mesh
   roofsMesh: THREE.Mesh
@@ -638,10 +640,28 @@ function buildBuildingsMeshes(
     return false
   }
 
-  const skipHistPolys = urbanlabZenea?.skipHistManzanas ?? []
+  const urbanlabAllPilots: UrbanLabPilotData[] = [
+    ...(urbanlabZenea ? [urbanlabZenea] : []),
+    ...(urbanlabPilots ?? [])
+  ]
+  const skipHistPolys = urbanlabAllPilots.flatMap((p) => p.skipHistManzanas ?? [])
   const insidePilotBlock = (x: number, z: number): boolean => {
     for (let i = 0; i < skipHistPolys.length; i++) {
       if (pointInPolygon(x, z, skipHistPolys[i])) return true
+    }
+    return false
+  }
+  // Pilots may additionally suppress generic unnamed OSM boxes (hist + t=='')
+  // inside their blocks, except index-kept specials (churches, named, etc.).
+  const genericSkips = urbanlabAllPilots
+    .filter((p) => (p.skipGenericManzanas?.length ?? 0) > 0)
+    .map((p) => ({ polys: p.skipGenericManzanas!, keep: new Set(p.keepOsmIndices ?? []) }))
+  const insideGenericPilot = (x: number, z: number, bIdx: number): boolean => {
+    for (const g of genericSkips) {
+      if (g.keep.has(bIdx)) continue
+      for (const poly of g.polys) {
+        if (pointInPolygon(x, z, poly)) return true
+      }
     }
     return false
   }
@@ -660,14 +680,18 @@ function buildBuildingsMeshes(
     const b = data.buildings[bIdx]
     const pts = b.p
     if (pts.length < 3) continue
-    if (b.t === 'hist' && skipHistPolys.length > 0) {
+    const isGenericBox = b.t === 'hist' || (b.t === '' && !b.n)
+    if ((b.t === 'hist' && skipHistPolys.length > 0) || (isGenericBox && genericSkips.length > 0)) {
       let cx = 0
       let cz = 0
       for (const [x, z] of pts) {
         cx += x
         cz += z
       }
-      if (insidePilotBlock(cx / pts.length, cz / pts.length)) continue
+      cx /= pts.length
+      cz /= pts.length
+      if (b.t === 'hist' && insidePilotBlock(cx, cz)) continue
+      if (isGenericBox && insideGenericPilot(cx, cz, bIdx)) continue
     }
     entries.push({
       pts,
@@ -678,8 +702,8 @@ function buildBuildingsMeshes(
     })
   }
 
-  if (urbanlabZenea) {
-    for (const ub of urbanlabZenea.buildings) {
+  for (const urbanlabPilot of urbanlabAllPilots) {
+    for (const ub of urbanlabPilot.buildings) {
       if (ub.p.length < 3) continue
       entries.push({
         pts: ub.p,
@@ -2926,7 +2950,8 @@ export function buildCity(
     facadeTex,
     sampleY,
     aerialOpts?.roofColors,
-    aerialOpts?.urbanlabZenea
+    aerialOpts?.urbanlabZenea,
+    aerialOpts?.urbanlabPilots
   )
   group.add(wallsMesh, roofsMesh, corniceMesh)
 

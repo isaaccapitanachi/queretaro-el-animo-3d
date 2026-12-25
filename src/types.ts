@@ -142,7 +142,10 @@ export interface UrbanLabPilotData {
   source: string
   zone: string
   note?: string
+  keepOsmIndices?: number[]
   replacedHistCount: number
+  replacedGenericCount?: number
   skipHistManzanas: Vec2[][]
+  skipGenericManzanas?: Vec2[][]
   buildings: UrbanLabBuilding[]
 }
