@@ -199,7 +199,28 @@
           <h3><span class="submenu-slash" aria-hidden="true"></span>Ir a</h3>
           <button type="button" class="submenu-close" data-close-submenu aria-label="Cerrar">✕</button>
         </div>
-        <div class="submenu-options spot-menu-static" role="listbox" aria-label="Locaciones de Querétaro">
+        <div class="spot-search-wrap">
+          <svg class="spot-search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            type="text"
+            id="spot-search-input"
+            class="spot-search-input"
+            placeholder="Calle, número o lugar (ej. Madero 70, Los Arcos)"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            aria-label="Buscar calle, número o lugar en Querétaro"
+            aria-controls="spot-search-results"
+            aria-autocomplete="list"
+          />
+          <span id="spot-search-spinner" class="spot-search-spinner" aria-hidden="true" hidden></span>
+          <button type="button" id="spot-search-clear" class="spot-search-clear" aria-label="Limpiar búsqueda" hidden>✕</button>
+        </div>
+        <div id="spot-search-results" class="spot-search-results" role="listbox" aria-label="Sugerencias de dirección" hidden></div>
+        <div id="spot-recents" class="spot-recents" hidden></div>
+        <div id="spot-curated-list" class="submenu-options spot-menu-static" role="listbox" aria-label="Locaciones de Querétaro">
           <button type="button" class="spot-option active" role="option" aria-selected="true" data-spot="arcos" data-short="Los Arcos"><span>Los Arcos</span><small>Calzada de los Arcos</small></button>
           <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="bq" data-short="B. Quintana"><span>B. Quintana</span><small>Puente · Explanada de los Arcos</small></button>
           <button type="button" class="spot-option" role="option" aria-selected="false" data-spot="bqsur" data-short="Explanada"><span>Explanada</span><small>Deprimido · Fuente de los Arcos</small></button>

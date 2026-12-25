@@ -13,6 +13,7 @@ import { createTerrainSampler, type BuildingHeightsData, type DemData } from './
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
 import { createBQElevationTracker, bqUnderBridge, bqUnloc } from './arcosCrossing'
+import { createAddressSearchEngine, normalizeQuery, type AddressResult, type AddressResultKind } from './addressSearch'
 import {
   applyPs1VertexSnap,
   PS1_POST_FRAGMENT_SHADER,
@@ -714,7 +715,218 @@ async function init() {
     hudBackdrop.hidden = hudMenu.hidden && hudSubmenu.hidden
   }
 
+  const spotSearchInput = document.getElementById('spot-search-input') as HTMLInputElement
+  const spotSearchClear = document.getElementById('spot-search-clear') as HTMLButtonElement
+  const spotSearchSpinner = document.getElementById('spot-search-spinner') as HTMLSpanElement
+  const spotSearchResults = document.getElementById('spot-search-results') as HTMLDivElement
+  const spotRecentsEl = document.getElementById('spot-recents') as HTMLDivElement
+  const spotCuratedList = document.getElementById('spot-curated-list') as HTMLDivElement
+
+  const spotShortLabels: Record<string, string> = {}
+  document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
+    if (btn.dataset.spot && btn.dataset.short) {
+      spotShortLabels[btn.dataset.spot] = btn.dataset.short
+    }
+  })
+
+  const addressSearch = createAddressSearchEngine({
+    cityData,
+    spots: SPOTS,
+    spotShortLabels,
+    denueData,
+    qrobusStopsData,
+    getStreetAt: city.getStreetAt
+  })
+
+  let hudToastTimer: number | undefined
+  const showHudToast = (message: string, durationMs = 2100) => {
+    boundaryToast.textContent = message
+    boundaryToast.classList.add('visible')
+    window.clearTimeout(hudToastTimer)
+    hudToastTimer = window.setTimeout(() => {
+      boundaryToast.classList.remove('visible')
+      boundaryToast.textContent = 'Límite de la zona construida · Explora el perímetro de Querétaro'
+    }, durationMs)
+  }
+
+  let searchItems: AddressResult[] = []
+  let searchFocusIdx = -1
+  let searchDebounceTimer: number | undefined
+  let searchAbort: AbortController | null = null
+
+  const iconSvgForKind = (kind: AddressResultKind): string => {
+    if (kind === 'recent') {
+      return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+    }
+    if (kind === 'street' || kind === 'intersection') {
+      return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20 9 4M18 20l-3-16M12 7v2M12 13v2M12 19v1"/></svg>'
+    }
+    if (kind === 'business') {
+      return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9 5 4h14l2 5"/><path d="M4 9v10h16V9"/><path d="M9 19v-5h6v5"/></svg>'
+    }
+    if (kind === 'stop') {
+      return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 11h16M7 20l1-3M17 20l-1-3M8 14h.01M16 14h.01"/></svg>'
+    }
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z"/><circle cx="12" cy="11" r="2.2"/></svg>'
+  }
+
+  const appendHighlightedText = (container: HTMLElement, text: string, rawQuery: string) => {
+    const q = normalizeQuery(rawQuery)
+    if (!q) {
+      container.textContent = text
+      return
+    }
+    const folded = text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+    // Find first matching token or whole phrase for crisp Google/OSM-style bolding
+    let matchIdx = folded.indexOf(q)
+    let matchLen = q.length
+    if (matchIdx < 0) {
+      const firstTok = q.split(' ').find((t) => t.length >= 2 && folded.includes(t))
+      if (firstTok) {
+        matchIdx = folded.indexOf(firstTok)
+        matchLen = firstTok.length
+      }
+    }
+    if (matchIdx < 0) {
+      container.textContent = text
+      return
+    }
+    if (matchIdx > 0) container.appendChild(document.createTextNode(text.slice(0, matchIdx)))
+    const mark = document.createElement('mark')
+    mark.textContent = text.slice(matchIdx, matchIdx + matchLen)
+    container.appendChild(mark)
+    if (matchIdx + matchLen < text.length) {
+      container.appendChild(document.createTextNode(text.slice(matchIdx + matchLen)))
+    }
+  }
+
+  const buildSuggestionButton = (item: AddressResult, queryForHighlight: string, idx: number, focused: boolean) => {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = focused ? 'search-suggestion focused' : 'search-suggestion'
+    btn.setAttribute('role', 'option')
+    btn.setAttribute('aria-selected', String(focused))
+    btn.dataset.resultIndex = String(idx)
+
+    const icon = document.createElement('span')
+    icon.className = `search-suggestion-icon kind-${item.kind}`
+    icon.setAttribute('aria-hidden', 'true')
+    icon.innerHTML = iconSvgForKind(item.kind)
+
+    const body = document.createElement('span')
+    body.className = 'search-suggestion-body'
+
+    const titleEl = document.createElement('span')
+    titleEl.className = 'search-suggestion-title'
+    appendHighlightedText(titleEl, item.title, queryForHighlight)
+
+    const subEl = document.createElement('span')
+    subEl.className = 'search-suggestion-sub'
+    subEl.textContent = item.subtitle
+
+    body.append(titleEl, subEl)
+    btn.append(icon, body)
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      audio.unlock()
+      selectAddressResult(item)
+      btn.blur()
+    })
+    return btn
+  }
+
+  const renderRecents = () => {
+    const recents = addressSearch.getRecents()
+    spotRecentsEl.innerHTML = ''
+    if (!recents.length || spotSearchInput.value.trim().length > 0) {
+      spotRecentsEl.hidden = true
+      return
+    }
+    const heading = document.createElement('div')
+    heading.className = 'spot-section-heading'
+    heading.textContent = 'Recientes'
+    spotRecentsEl.appendChild(heading)
+    recents.forEach((item, idx) => {
+      spotRecentsEl.appendChild(buildSuggestionButton(item, '', idx, false))
+    })
+    spotRecentsEl.hidden = false
+  }
+
+  const renderSearchResults = (items: AddressResult[], query: string, usedPhoton: boolean, isLoading: boolean) => {
+    searchItems = items
+    searchFocusIdx = items.length > 0 ? 0 : -1
+    spotSearchResults.innerHTML = ''
+
+    const trimmed = query.trim()
+    if (!trimmed) {
+      spotSearchResults.hidden = true
+      spotCuratedList.hidden = false
+      renderRecents()
+      return
+    }
+
+    spotCuratedList.hidden = true
+    spotRecentsEl.hidden = true
+    spotSearchResults.hidden = false
+
+    if (!items.length) {
+      const empty = document.createElement('div')
+      empty.className = 'search-empty'
+      empty.textContent = isLoading
+        ? 'Buscando dirección en Querétaro...'
+        : 'Sin coincidencias dentro del perímetro 3D (Centro, Alameda, Los Arcos y B. Quintana). Prueba otra calle o número.'
+      spotSearchResults.appendChild(empty)
+      return
+    }
+
+    items.forEach((item, idx) => {
+      spotSearchResults.appendChild(buildSuggestionButton(item, trimmed, idx, idx === searchFocusIdx))
+    })
+
+    if (usedPhoton || items.some((r) => r.fromPhoton)) {
+      const attr = document.createElement('div')
+      attr.className = 'search-attribution'
+      attr.textContent = 'Sugerencias: OpenStreetMap · Photon · INEGI DENUE'
+      spotSearchResults.appendChild(attr)
+    }
+  }
+
+  const updateSearchFocusVisual = () => {
+    const btns = spotSearchResults.querySelectorAll<HTMLButtonElement>('.search-suggestion')
+    btns.forEach((b, idx) => {
+      const active = idx === searchFocusIdx
+      b.classList.toggle('focused', active)
+      b.setAttribute('aria-selected', String(active))
+      if (active) b.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  const resetAddressSearch = () => {
+    window.clearTimeout(searchDebounceTimer)
+    if (searchAbort) {
+      searchAbort.abort()
+      searchAbort = null
+    }
+    spotSearchInput.value = ''
+    spotSearchClear.hidden = true
+    spotSearchSpinner.hidden = true
+    searchItems = []
+    searchFocusIdx = -1
+    spotSearchResults.innerHTML = ''
+    spotSearchResults.hidden = true
+    spotCuratedList.hidden = false
+    renderRecents()
+  }
+
   const closeSubmenu = () => {
+    if (searchAbort) {
+      searchAbort.abort()
+      searchAbort = null
+    }
+    spotSearchInput.blur()
     hudSubmenu.hidden = true
     document.querySelectorAll<HTMLElement>('.submenu-card').forEach((c) => {
       c.hidden = true
@@ -728,6 +940,12 @@ async function init() {
     })
     hudSubmenu.hidden = false
     updateHudBackdrop()
+    if (key === 'spots') {
+      resetAddressSearch()
+      if (window.matchMedia('(pointer: fine)').matches) {
+        window.requestAnimationFrame(() => spotSearchInput.focus())
+      }
+    }
   }
 
   const setHudMenuOpen = (open: boolean) => {
@@ -738,34 +956,154 @@ async function init() {
     updateHudBackdrop()
   }
 
-  const teleportTo = (spotId: string) => {
-    const s = SPOTS[spotId]
-    if (!s) return
-    vehicle.x = s.x
-    vehicle.z = s.z
-    vehicle.yaw = s.yaw
+  const teleportToCoords = (
+    x: number,
+    z: number,
+    yaw: number,
+    shortLabel: string,
+    opts?: { spotId?: string; targetX?: number; targetZ?: number; validateCollision?: boolean; toast?: string }
+  ) => {
+    let rx = x
+    let rz = z
+    if (opts?.validateCollision) {
+      const safe = city.resolveCollision(rx, rz, activeVehicle.colliderRadius)
+      rx = safe.x
+      rz = safe.z
+    }
+    vehicle.x = rx
+    vehicle.z = rz
+    vehicle.yaw = yaw
     vehicle.speed = 0
     vehicle.steer = 0
     chaseLookOffset = 0
-    orbitYaw = s.yaw + 0.45
+    orbitYaw = yaw + 0.45
     bqElevation.reset()
     vehicleBqOffset = 0
     vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
     vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
-    freeCamTarget.set(vehicle.x, vehicleElev + 3.0, vehicle.z)
+
+    const focusX = opts?.targetX ?? vehicle.x
+    const focusZ = opts?.targetZ ?? vehicle.z
+    const focusElev = terrain.sampleY(focusX, focusZ)
+    freeCamTarget.set(focusX, focusElev + 3.0, focusZ)
+
     activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
     activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
     snapCameraToVehicle()
     locationLabel.textContent = city.getStreetAt(vehicle.x, vehicle.z)
 
-  document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
-      const isSelected = btn.dataset.spot === spotId
+    document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
+      const isSelected = Boolean(opts?.spotId && btn.dataset.spot === opts.spotId)
       btn.classList.toggle('active', isSelected)
       btn.setAttribute('aria-selected', String(isSelected))
-      if (isSelected && btn.dataset.short) menuValueSpots.textContent = btn.dataset.short
     })
+    menuValueSpots.textContent = shortLabel
     setHudMenuOpen(false)
+    if (opts?.toast) showHudToast(opts.toast, 2400)
   }
+
+  const teleportTo = (spotId: string) => {
+    const s = SPOTS[spotId]
+    if (!s) return
+    teleportToCoords(s.x, s.z, s.yaw, spotShortLabels[spotId] || s.label.split('·')[0].trim(), { spotId })
+  }
+
+  const selectAddressResult = (item: AddressResult) => {
+    addressSearch.recordRecent(item)
+    if (item.spotId && SPOTS[item.spotId]) {
+      teleportTo(item.spotId)
+      return
+    }
+    const toast = item.snappedToRoad
+      ? `Cerca de ${item.title} (calle vehicular más cercana)`
+      : `Ubicado en ${item.title}`
+    teleportToCoords(item.x, item.z, item.yaw, item.title, {
+      targetX: item.targetX,
+      targetZ: item.targetZ,
+      validateCollision: true,
+      toast
+    })
+  }
+
+  const runAddressQuery = () => {
+    const q = spotSearchInput.value
+    const trimmed = q.trim()
+    spotSearchClear.hidden = trimmed.length === 0
+
+    window.clearTimeout(searchDebounceTimer)
+    if (searchAbort) {
+      searchAbort.abort()
+      searchAbort = null
+    }
+
+    if (!trimmed) {
+      spotSearchSpinner.hidden = true
+      renderSearchResults([], '', false, false)
+      return
+    }
+
+    // 1. Instant local results (0 ms)
+    const localHits = addressSearch.searchLocal(trimmed)
+    const willQueryPhoton = normalizeQuery(trimmed).length >= 3
+    renderSearchResults(localHits, trimmed, false, willQueryPhoton)
+
+    if (!willQueryPhoton) {
+      spotSearchSpinner.hidden = true
+      return
+    }
+
+    // 2. Debounced live Photon lookup for exact street + house numbers
+    spotSearchSpinner.hidden = false
+    const controller = new AbortController()
+    searchAbort = controller
+    searchDebounceTimer = window.setTimeout(async () => {
+      try {
+        const out = await addressSearch.searchLive(trimmed, controller.signal)
+        if (controller.signal.aborted || spotSearchInput.value.trim() !== trimmed) return
+        spotSearchSpinner.hidden = true
+        renderSearchResults(out.results, trimmed, out.usedPhoton, false)
+      } catch {
+        if (!controller.signal.aborted) spotSearchSpinner.hidden = true
+      }
+    }, 230)
+  }
+
+  spotSearchInput.addEventListener('input', runAddressQuery)
+  spotSearchClear.addEventListener('click', (e) => {
+    e.stopPropagation()
+    resetAddressSearch()
+    spotSearchInput.focus()
+  })
+  spotSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (searchItems.length > 0) {
+        searchFocusIdx = (searchFocusIdx + 1) % searchItems.length
+        updateSearchFocusVisual()
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (searchItems.length > 0) {
+        searchFocusIdx = (searchFocusIdx - 1 + searchItems.length) % searchItems.length
+        updateSearchFocusVisual()
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      const chosen = searchItems[searchFocusIdx >= 0 ? searchFocusIdx : 0]
+      if (chosen) {
+        audio.unlock()
+        selectAddressResult(chosen)
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (spotSearchInput.value.trim().length > 0) {
+        resetAddressSearch()
+      } else {
+        closeSubmenu()
+      }
+    }
+  })
 
   const setVehicle = (id: VehicleId) => {
     activeVehicleId = id
@@ -954,6 +1292,13 @@ hudBackdrop.addEventListener('click', () => {
 
   // Keyboard listeners (WASD + Arrow keys for driving, Space for ¡ÁNIMO! horn, Shift for handbrake)
   window.addEventListener('keydown', (e) => {
+    const targetEl = e.target as HTMLElement | null
+    if (
+      targetEl &&
+      (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA' || targetEl.isContentEditable)
+    ) {
+      return
+    }
     const code = e.code
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
       e.preventDefault()
@@ -962,8 +1307,8 @@ hudBackdrop.addEventListener('click', () => {
     keys.add(code)
 
     if (code === 'Escape') {
-      setHudMenuOpen(false)
-      setHudMenuOpen(false)
+      if (!hudSubmenu.hidden) closeSubmenu()
+      else setHudMenuOpen(false)
     } else if ((code === 'Space' || code === 'KeyH') && !e.repeat) {
       triggerAnimoShout()
     } else if (code === 'KeyV' && !e.repeat) {

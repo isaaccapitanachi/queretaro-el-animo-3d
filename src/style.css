@@ -635,6 +635,212 @@ body.theme-night #brand-time-icon .icon-night {
   color: rgba(23, 19, 16, 0.7);
 }
 
+/* Address / street+number search bar & autocomplete inside "Ir a" popup */
+.spot-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.spot-search-icon {
+  position: absolute;
+  left: 13px;
+  color: #9fb0c3;
+  pointer-events: none;
+}
+
+.spot-search-input {
+  width: 100%;
+  padding: 0.72rem 2.35rem 0.72rem 2.5rem;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f7fb;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.spot-search-input::placeholder {
+  color: #8fa1b6;
+}
+
+.spot-search-input:focus {
+  border-color: var(--animo-yellow);
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 0 0 3px rgba(247, 198, 0, 0.16);
+}
+
+.spot-search-clear {
+  position: absolute;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #dbe4ef;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.spot-search-clear:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.spot-search-spinner {
+  position: absolute;
+  right: 40px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(247, 198, 0, 0.28);
+  border-top-color: var(--animo-yellow);
+  animation: spotSpin 0.7s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes spotSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spot-search-results,
+.spot-recents {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spot-search-results[hidden],
+.spot-recents[hidden],
+.spot-menu-static[hidden],
+.spot-search-clear[hidden],
+.spot-search-spinner[hidden] {
+  display: none !important;
+}
+
+.spot-recents {
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.spot-section-heading {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8fa1b6;
+  padding: 0 4px 4px;
+}
+
+.search-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.62rem 0.72rem;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #eef2f7;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.search-suggestion:hover,
+.search-suggestion.focused {
+  background: rgba(247, 198, 0, 0.14);
+  border-color: rgba(247, 198, 0, 0.45);
+}
+
+.search-suggestion-icon {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--animo-yellow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-suggestion-icon.kind-recent {
+  color: #b4c2d3;
+}
+
+.search-suggestion-icon.kind-business {
+  color: #f3a45c;
+}
+
+.search-suggestion-icon.kind-stop {
+  color: #6ab7ff;
+}
+
+.search-suggestion-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.search-suggestion-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #e2e9f2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-suggestion-title mark {
+  background: transparent;
+  color: #ffffff;
+  font-weight: 800;
+  text-decoration: underline;
+  text-decoration-color: rgba(247, 198, 0, 0.7);
+  text-underline-offset: 2px;
+}
+
+.search-suggestion-sub {
+  font-size: 0.74rem;
+  color: #93a5ba;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-empty {
+  padding: 1rem 0.75rem;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #a9b8ca;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.search-attribution {
+  margin-top: 6px;
+  padding: 2px 4px 0;
+  font-size: 0.68rem;
+  color: rgba(159, 176, 195, 0.72);
+  text-align: right;
+}
+
 /* Controls list/toggles readable on the dark popup card */
 .hud-submenu .controls-list li {
   color: #c3cedd;
