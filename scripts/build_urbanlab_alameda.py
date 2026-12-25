@@ -171,7 +171,12 @@ def main() -> None:
         _rect(-56, 636, 26, 14, _rotC + math.pi), # Porcelanite
         _rect(-204, 707, 58, 16, _rotC),          # QroBus Alameda BRT station
     ]
-    _obs_union = unary_union([p.buffer(1.5, join_style=2) for p in _obstacles])
+    _glb_obs = _obstacles[:5]   # Gómez Morín, Péndulo, Estadio, anexo, fachada
+    _tower_obs = _obstacles[5:]  # named/procedural towers + BRT station
+    _obs_union = unary_union(
+        [p.buffer(4.0, join_style=2) for p in _glb_obs]
+        + [p.buffer(10.0, join_style=2) for p in _tower_obs]
+    )
     # Hotel Mirabel: keep its whole lot clear (OSM footprint + procedural
     # rects with wide buffers) so no generated facade blocks its emblematic
     # NW front (red tower + sign) from any street-level angle.
@@ -377,6 +382,24 @@ def main() -> None:
             for iz in range(int(math.floor(gz0 / GRID)), int(math.floor(gz1 / GRID)) + 1):
                 yield (ix, iz)
 
+    _roads_clip = major_roads_union.buffer(2.0, join_style=2)
+
+    def _clip_obstacle(gp: Polygon, obstacle, min_area: float) -> Polygon | None:
+        if not gp.intersects(obstacle):
+            return gp
+        gp = gp.difference(obstacle)
+        if gp.is_empty:
+            return None
+        if gp.geom_type == "MultiPolygon":
+            gp = max(gp.geoms, key=lambda q: q.area)
+        if not gp.is_valid:
+            gp = gp.buffer(0)
+            if gp.geom_type == "MultiPolygon":
+                gp = max(gp.geoms, key=lambda q: q.area)
+        if gp.geom_type != "Polygon" or gp.area < min_area:
+            return None
+        return gp
+
     def accept_footprint(gp: Polygon, min_area: float) -> Polygon | None:
         # Clip to the zone (+6 m tolerance for boundary-street frontage).
         if gp.intersects(zone_poly):
@@ -392,20 +415,18 @@ def main() -> None:
             if clipped.geom_type != "Polygon" or clipped.area < min_area:
                 return None
             gp = clipped
-        # Re-clip against kept buildings AFTER simplify(): simplification can
-        # push vertices back over a kept footprint by a few m2.
-        if gp.intersects(keep_union):
-            gp = gp.difference(keep_union)
-            if gp.is_empty:
-                return None
-            if gp.geom_type == "MultiPolygon":
-                gp = max(gp.geoms, key=lambda q: q.area)
-            if not gp.is_valid:
-                gp = gp.buffer(0)
-                if gp.geom_type == "MultiPolygon":
-                    gp = max(gp.geoms, key=lambda q: q.area)
-            if gp.geom_type != "Polygon" or gp.area < min_area:
-                return None
+        # Re-clip AFTER simplify() against kept buildings, existing
+        # pilots/GLB-procedural obstacles and road ribbons (+2 m sidewalk
+        # margin): simplification can push vertices back over any of them.
+        gp = _clip_obstacle(gp, keep_union, min_area)
+        if gp is None:
+            return None
+        gp = _clip_obstacle(gp, existing_buildings_union, min_area)
+        if gp is None:
+            return None
+        gp = _clip_obstacle(gp, _roads_clip, min_area)
+        if gp is None:
+            return None
         cells = list(cells_of(gp))
         nbrs = set()
         for c in cells:
