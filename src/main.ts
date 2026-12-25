@@ -578,8 +578,29 @@ async function init() {
       id: 'universidad',
       label: 'Av. Universidad · Río Querétaro',
       x: -1482.0,
-      z: -445.33,
-      yaw: -1.0101 // South carriageway looking ENE across green cycleway, yellow planter, willows, river & Melchor Ocampo bridge
+      z: -445.22,
+      yaw: -1.0111 // South carriageway looking ENE across green cycleway, yellow planter, willows, river & Melchor Ocampo bridge
+    },
+    'univ-corregidora': {
+      id: 'univ-corregidora',
+      label: 'Av. Universidad · Glorieta Corregidora',
+      x: -962.0,
+      z: -577.25,
+      yaw: -1.0552 // Oval roundabout bridge, dual green cycleways & sunken river
+    },
+    'univ-enamorados': {
+      id: 'univ-enamorados',
+      label: 'Av. Universidad · Pte. de los Enamorados',
+      x: -505.0,
+      z: -598.65,
+      yaw: -1.4088 // Facing Puente de los Enamorados pedestrian footbridge across Río Querétaro
+    },
+    'univ-bq': {
+      id: 'univ-bq',
+      label: 'Av. Universidad · Puente BQ / Río',
+      x: 842.0,
+      z: -791.62,
+      yaw: -1.4878 // Looking east toward Blvd. Bernardo Quintana arched culvert portal
     }
   }
 

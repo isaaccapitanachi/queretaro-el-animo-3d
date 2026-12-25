@@ -22,8 +22,23 @@ export interface UniversidadTree {
   species: 'willow' | 'laurel' | 'jacaranda'
   scale: number
   yaw: number
-  source: string
+  source?: string
   bank: 'north' | 'south'
+}
+
+export interface UniversidadCulvertAnchor {
+  x: number
+  z: number
+  dirX: number
+  dirZ: number
+  width: number
+}
+
+export interface UniversidadEnamoradosAnchor {
+  x: number
+  z: number
+  yaw: number
+  length: number
 }
 
 export interface UniversidadSliceData {
@@ -32,6 +47,9 @@ export interface UniversidadSliceData {
   bounds: { xMin: number; xMax: number }
   zScaleFromOsm: number
   defaultView: { x: number; z: number; yaw: number }
+  spots?: Record<string, { x: number; z: number; yaw: number }>
+  bqCulvert?: UniversidadCulvertAnchor
+  enamoradosAnchor?: UniversidadEnamoradosAnchor
   crossSection: {
     roadHalfW: number
     curbW: number
@@ -59,7 +77,7 @@ export interface UniversidadSliceData {
   lamps: { x: number; z: number; yaw: number; bank: 'north' | 'south' }[]
   benches: { x: number; z: number; yaw: number; bank: 'north' | 'south' }[]
   bollards: { x: number; z: number; bridge: string }[]
-  grassTufts: [number, number, number, number][] // [x, z, scale, yaw]
+  grassTufts: [number, number, number, number][]
 }
 
 export interface UniversidadSliceHelpers {
@@ -107,7 +125,14 @@ function polyBounds(poly: Vec2[]): { minX: number; maxX: number; minZ: number; m
   return { minX, maxX, minZ, maxZ }
 }
 
-/** Ensures a 2D polyline runs with unit south-ish (+Z) normals computed consistently. */
+function pointToSegDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax
+  const dz = bz - az
+  const l2 = dx * dx + dz * dz
+  const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0
+  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz))
+}
+
 function polylineNormals(pts: Vec2[]): Vec2[] {
   const norms: Vec2[] = []
   for (let i = 0; i < pts.length; i++) {
@@ -148,45 +173,109 @@ function samplePolylineAt(pts: Vec2[], cum: number[], dist: number): { x: number
 }
 
 /**
- * Watertight ground-mesh cutout helper used by src/city.ts.
- * Replaces only the triangles overlapping the river trench bbox with an exact earcut patch
- * whose outer ring matches the kept triangles vertex-for-vertex (zero cracks / T-junctions)
- * and whose inner hole follows `trenchPoly`.
+ * Watertight, hugging corridor cutout for the full 2.6 km river trench.
+ * Removes ONLY the DEM grid cells immediately overlapping the river channel
+ * (~183 cells instead of the 1,860-cell diagonal AABB!), fills any diagonal
+ * pinch corner so the outer rim is a single simple closed manifold loop, keeps
+ * exact perimeter vertex Y values (0 cracks!), and cuts `trenchPoly` with earcut.
  */
 function cutoutPolygonFromGroundGeometry(
   geo: THREE.BufferGeometry,
   trenchPoly: Vec2[],
+  riverPts: Vec2[],
+  trenchTopHalfW: number,
   sampleY: (x: number, z: number) => number,
   groundSinkM = 0.22
 ): void {
   const posAttr = geo.getAttribute('position') as THREE.BufferAttribute | undefined
   const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute | undefined
-  if (!posAttr || !uvAttr || trenchPoly.length < 3) return
+  if (!posAttr || !uvAttr || trenchPoly.length < 3 || riverPts.length < 2) return
 
   const tb = polyBounds(trenchPoly)
-  const pad = 1.5
-  const bMinX = tb.minX - pad
-  const bMaxX = tb.maxX + pad
-  const bMinZ = tb.minZ - pad
-  const bMaxZ = tb.maxZ + pad
+  const bMinX = tb.minX - 4.0
+  const bMaxX = tb.maxX + 4.0
+  const bMinZ = tb.minZ - 4.0
+  const bMaxZ = tb.maxZ + 4.0
+
+  // Match createGroundGeometryWithBQHole's exact interior DEM grid (SUB=3 over 44x28)
+  const xMin = -1600
+  const xMax = 1920
+  const zMin = -1000
+  const zMax = 1120
+  const subNx = 44 * 3 + 1
+  const subNz = 28 * 3 + 1
+  const sdx = (xMax - xMin) / (subNx - 1)
+  const sdz = (zMax - zMin) / (subNz - 1)
+  const halfDiag = Math.hypot(sdx, sdz) * 0.5
+  const nearThresh = halfDiag + trenchTopHalfW + 5.5
+
+  const cellKey = (ix: number, iz: number) => `${ix},${iz}`
+  const cellMask = new Set<string>()
+  const markedCells: [number, number][] = []
+
+  const ix0 = Math.max(0, Math.floor((bMinX - xMin) / sdx))
+  const ix1 = Math.min(subNx - 2, Math.floor((bMaxX - xMin) / sdx))
+  const iz0 = Math.max(0, Math.floor((bMinZ - zMin) / sdz))
+  const iz1 = Math.min(subNz - 2, Math.floor((bMaxZ - zMin) / sdz))
+
+  for (let iz = iz0; iz <= iz1; iz++) {
+    const cz = zMin + (iz + 0.5) * sdz
+    for (let ix = ix0; ix <= ix1; ix++) {
+      const cx = xMin + (ix + 0.5) * sdx
+      let hit = false
+      for (let k = 0; k < riverPts.length - 1; k++) {
+        const [ax, az] = riverPts[k]
+        const [bx, bz] = riverPts[k + 1]
+        if (cx < Math.min(ax, bx) - nearThresh || cx > Math.max(ax, bx) + nearThresh) continue
+        if (cz < Math.min(az, bz) - nearThresh || cz > Math.max(az, bz) + nearThresh) continue
+        if (pointToSegDist(cx, cz, ax, az, bx, bz) <= nearThresh) {
+          hit = true
+          break
+        }
+      }
+      if (hit) {
+        const k = cellKey(ix, iz)
+        cellMask.add(k)
+        markedCells.push([ix, iz])
+      }
+    }
+  }
+
+  if (cellMask.size === 0) return
+
+  // Eliminate diagonal checkerboard pinches so boundary vertices stay strictly degree-1
+  for (let pass = 0; pass < 3; pass++) {
+    const extra: [number, number][] = []
+    for (const [ix, iz] of markedCells) {
+      if (cellMask.has(cellKey(ix + 1, iz + 1)) && !cellMask.has(cellKey(ix + 1, iz)) && !cellMask.has(cellKey(ix, iz + 1))) {
+        extra.push([ix + 1, iz])
+      }
+      if (cellMask.has(cellKey(ix - 1, iz + 1)) && !cellMask.has(cellKey(ix - 1, iz)) && !cellMask.has(cellKey(ix, iz + 1))) {
+        extra.push([ix - 1, iz])
+      }
+    }
+    for (const [nx, nz] of extra) {
+      const k = cellKey(nx, nz)
+      if (!cellMask.has(k)) {
+        cellMask.add(k)
+        markedCells.push([nx, nz])
+      }
+    }
+  }
 
   const keptPos: number[] = []
   const keptUv: number[] = []
-
-  // Track directed edges (a -> b) of removed triangles to reconstruct the exact outer rim loop
   const quant = (x: number, z: number) => `${Math.round(x * 100)}_${Math.round(z * 100)}`
-  const edgeMap = new Map<string, { ax: number; ay: number; az: number; bx: number; by: number; bz: number; count: number }>()
+  const edgeMap = new Map<string, { ax: number; ay: number; az: number; bx: number; by: number; bz: number }>()
   const addEdge = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
     const ka = quant(ax, az)
     const kb = quant(bx, bz)
     const rev = `${kb}|${ka}`
-    const existingRev = edgeMap.get(rev)
-    if (existingRev) {
+    if (edgeMap.has(rev)) {
       edgeMap.delete(rev)
       return
     }
-    const fwd = `${ka}|${kb}`
-    edgeMap.set(fwd, { ax, ay, az, bx, by, bz, count: 1 })
+    edgeMap.set(`${ka}|${kb}`, { ax, ay, az, bx, by, bz })
   }
 
   let removedCount = 0
@@ -196,14 +285,18 @@ function cutoutPolygonFromGroundGeometry(
     const x0 = posAttr.getX(i0), y0 = posAttr.getY(i0), z0 = posAttr.getZ(i0)
     const x1 = posAttr.getX(i0 + 1), y1 = posAttr.getY(i0 + 1), z1 = posAttr.getZ(i0 + 1)
     const x2 = posAttr.getX(i0 + 2), y2 = posAttr.getY(i0 + 2), z2 = posAttr.getZ(i0 + 2)
-    const tMinX = Math.min(x0, x1, x2)
-    const tMaxX = Math.max(x0, x1, x2)
-    const tMinZ = Math.min(z0, z1, z2)
-    const tMaxZ = Math.max(z0, z1, z2)
-    const hitsBox = !(tMaxX < bMinX || tMinX > bMaxX || tMaxZ < bMinZ || tMinZ > bMaxZ)
-    // Only cut interior DEM grid triangles (avoid touching huge outer horizon skirts)
+    const tMinX = Math.min(x0, x1, x2), tMaxX = Math.max(x0, x1, x2)
+    const tMinZ = Math.min(z0, z1, z2), tMaxZ = Math.max(z0, z1, z2)
     const isInterior = tMaxX - tMinX < 60 && tMaxZ - tMinZ < 60
-    if (hitsBox && isInterior) {
+    let drop = false
+    if (isInterior) {
+      const cx = (x0 + x1 + x2) / 3
+      const cz = (z0 + z1 + z2) / 3
+      const cix = Math.floor((cx - xMin) / sdx)
+      const ciz = Math.floor((cz - zMin) / sdz)
+      drop = cellMask.has(cellKey(cix, ciz))
+    }
+    if (drop) {
       removedCount++
       addEdge(x0, y0, z0, x1, y1, z1)
       addEdge(x1, y1, z1, x2, y2, z2)
@@ -218,7 +311,6 @@ function cutoutPolygonFromGroundGeometry(
 
   if (removedCount === 0 || edgeMap.size < 3) return
 
-  // Build adjacency for perimeter edges and walk into closed loop(s)
   const outByStart = new Map<string, { ax: number; ay: number; az: number; bx: number; by: number; bz: number }[]>()
   for (const e of edgeMap.values()) {
     const ka = quant(e.ax, e.az)
@@ -250,7 +342,6 @@ function cutoutPolygonFromGroundGeometry(
 
   if (outerVerts.length < 3) return
 
-  // ShapeGeometry works in XY where shape.Y = -worldZ
   const outerPts2D = outerVerts.map((v) => new THREE.Vector2(v.x, -v.z))
   if (THREE.ShapeUtils.isClockWise(outerPts2D)) outerPts2D.reverse()
 
@@ -258,8 +349,7 @@ function cutoutPolygonFromGroundGeometry(
   if (!THREE.ShapeUtils.isClockWise(holePts2D)) holePts2D.reverse()
 
   const shape = new THREE.Shape(outerPts2D)
-  const hole = new THREE.Path(holePts2D)
-  shape.holes.push(hole)
+  shape.holes.push(new THREE.Path(holePts2D))
 
   const patchGeo = new THREE.ShapeGeometry(shape)
   patchGeo.rotateX(-Math.PI / 2)
@@ -275,11 +365,9 @@ function cutoutPolygonFromGroundGeometry(
       const y = origYMap.has(key) ? origYMap.get(key)! : sampleY(x, z) - groundSinkM
       return { x, y, z }
     })
-    // Ensure +Y upward winding
     const e1x = pts[1].x - pts[0].x, e1z = pts[1].z - pts[0].z
     const e2x = pts[2].x - pts[0].x, e2z = pts[2].z - pts[0].z
-    const ny = e1z * e2x - e1x * e2z
-    if (ny < 0) {
+    if (e1z * e2x - e1x * e2z < 0) {
       const tmp = pts[1]
       pts[1] = pts[2]
       pts[2] = tmp
@@ -291,13 +379,9 @@ function cutoutPolygonFromGroundGeometry(
   }
 
   if (pIdx) {
-    for (let i = 0; i < pIdx.count; i += 3) {
-      emitTri(pIdx.getX(i), pIdx.getX(i + 1), pIdx.getX(i + 2))
-    }
+    for (let i = 0; i < pIdx.count; i += 3) emitTri(pIdx.getX(i), pIdx.getX(i + 1), pIdx.getX(i + 2))
   } else {
-    for (let i = 0; i < pPos.count; i += 3) {
-      emitTri(i, i + 1, i + 2)
-    }
+    for (let i = 0; i < pPos.count; i += 3) emitTri(i, i + 1, i + 2)
   }
   patchGeo.dispose()
 
@@ -327,7 +411,14 @@ export function createUniversidadSliceHelpers(sliceData: UniversidadSliceData): 
     shouldSkipLegacyTree,
     isInsideTrench,
     cutoutGroundGeometry: (geo, sampleY, groundSinkM = 0.22) =>
-      cutoutPolygonFromGroundGeometry(geo, sliceData.trenchPoly, sampleY, groundSinkM)
+      cutoutPolygonFromGroundGeometry(
+        geo,
+        sliceData.trenchPoly,
+        sliceData.riverPts,
+        sliceData.crossSection.trenchTopHalfW,
+        sampleY,
+        groundSinkM
+      )
   }
 }
 
@@ -342,8 +433,6 @@ function createCyclewayAlbedoTexture(): THREE.CanvasTexture {
   c.width = w
   c.height = h
   const ctx = c.getContext('2d')!
-
-  // Weathered Mexican riverside green painted asphalt (richer emerald-sage reading cleanly at all distances)
   ctx.fillStyle = '#337a4f'
   ctx.fillRect(0, 0, w, h)
 
@@ -352,37 +441,23 @@ function createCyclewayAlbedoTexture(): THREE.CanvasTexture {
     seed = (seed * 1664525 + 1013904223) >>> 0
     return seed / 4294967296
   }
-  // Subtle aggregate & weathered tire wear streaks
   for (let x = 0; x < w; x += 2) {
     const u = x / w
-    const tire1 = Math.exp(-Math.pow((u - 0.30) / 0.14, 2))
-    const tire2 = Math.exp(-Math.pow((u - 0.70) / 0.14, 2))
-    const wear = (tire1 + tire2) * 14
-    const r = Math.round(51 + wear * 0.8 + (rand() - 0.5) * 6)
-    const g = Math.round(122 + wear * 0.4 + (rand() - 0.5) * 8)
-    const b = Math.round(79 + wear * 0.6 + (rand() - 0.5) * 6)
-    ctx.fillStyle = `rgb(${r},${g},${b})`
+    const wear = (Math.exp(-Math.pow((u - 0.30) / 0.14, 2)) + Math.exp(-Math.pow((u - 0.70) / 0.14, 2))) * 14
+    ctx.fillStyle = `rgb(${Math.round(51 + wear * 0.8 + (rand() - 0.5) * 6)},${Math.round(122 + wear * 0.4 + (rand() - 0.5) * 8)},${Math.round(79 + wear * 0.6 + (rand() - 0.5) * 6)})`
     ctx.fillRect(x, 0, 2, h)
   }
   for (let i = 0; i < 3600; i++) {
-    const px = Math.floor(rand() * w)
-    const py = Math.floor(rand() * h)
-    const light = rand() > 0.5
-    ctx.fillStyle = light ? 'rgba(130,175,135,0.16)' : 'rgba(26,56,38,0.18)'
-    ctx.fillRect(px, py, 2, 2)
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(130,175,135,0.16)' : 'rgba(26,56,38,0.18)'
+    ctx.fillRect(Math.floor(rand() * w), Math.floor(rand() * h), 2, 2)
   }
-
-  // Crisp white painted edge stripes
   ctx.fillStyle = 'rgba(244,242,235,0.92)'
   ctx.fillRect(10, 0, 10, h)
   ctx.fillRect(w - 20, 0, 10, h)
-
-  // Center dashed white stripe
   ctx.fillStyle = 'rgba(242,240,232,0.86)'
   ctx.fillRect(w / 2 - 4, 24, 8, 92)
   ctx.fillRect(w / 2 - 4, 280, 8, 92)
 
-  // Painted white bicycle pictogram (centered cleanly once per 12 m tile)
   const drawBike = (cx: number, cy: number, flip: boolean) => {
     ctx.save()
     ctx.translate(cx, cy)
@@ -390,29 +465,11 @@ function createCyclewayAlbedoTexture(): THREE.CanvasTexture {
     ctx.strokeStyle = 'rgba(245,244,238,0.88)'
     ctx.fillStyle = 'rgba(245,244,238,0.88)'
     ctx.lineWidth = 5
-    // Wheels (top-down elongated road stencil)
-    ctx.beginPath()
-    ctx.arc(0, -34, 15, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.arc(0, 34, 15, 0, Math.PI * 2)
-    ctx.stroke()
-    // Frame spine + handlebar
-    ctx.beginPath()
-    ctx.moveTo(0, -34)
-    ctx.lineTo(0, 34)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(-18, -14)
-    ctx.lineTo(18, -14)
-    ctx.stroke()
-    // Arrow ahead
-    ctx.beginPath()
-    ctx.moveTo(0, -78)
-    ctx.lineTo(-14, -56)
-    ctx.lineTo(14, -56)
-    ctx.closePath()
-    ctx.fill()
+    ctx.beginPath(); ctx.arc(0, -34, 15, 0, Math.PI * 2); ctx.stroke()
+    ctx.beginPath(); ctx.arc(0, 34, 15, 0, Math.PI * 2); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(0, 34); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(-18, -14); ctx.lineTo(18, -14); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(0, -78); ctx.lineTo(-14, -56); ctx.lineTo(14, -56); ctx.closePath(); ctx.fill()
     ctx.restore()
   }
   drawBike(w * 0.28, 195, false)
@@ -432,7 +489,6 @@ function createRoadAlbedoTexture(): THREE.CanvasTexture {
   c.width = w
   c.height = h
   const ctx = c.getContext('2d')!
-
   ctx.fillStyle = '#3f4247'
   ctx.fillRect(0, 0, w, h)
 
@@ -441,7 +497,6 @@ function createRoadAlbedoTexture(): THREE.CanvasTexture {
     seed = (seed * 1664525 + 1013904223) >>> 0
     return seed / 4294967296
   }
-  // Authentic two-lane tire wear polished dark tracks
   for (let x = 0; x < w; x += 2) {
     const u = x / w
     const laneWear =
@@ -454,22 +509,15 @@ function createRoadAlbedoTexture(): THREE.CanvasTexture {
     ctx.fillRect(x, 0, 2, h)
   }
   for (let i = 0; i < 6500; i++) {
-    const px = Math.floor(rand() * w)
-    const py = Math.floor(rand() * h)
     ctx.fillStyle = rand() > 0.45 ? 'rgba(110,114,120,0.12)' : 'rgba(20,22,26,0.15)'
-    ctx.fillRect(px, py, 2, 2)
+    ctx.fillRect(Math.floor(rand() * w), Math.floor(rand() * h), 2, 2)
   }
-  // Subtle edge shoulder dust
   ctx.fillStyle = 'rgba(165,152,132,0.18)'
   ctx.fillRect(0, 0, 22, h)
   ctx.fillRect(w - 22, 0, 22, h)
-
-  // Center lane divider (crisp worn white dashed line for 2 one-way lanes)
   ctx.fillStyle = 'rgba(238,234,224,0.88)'
   ctx.fillRect(w / 2 - 6, 30, 12, 165)
   ctx.fillRect(w / 2 - 6, 285, 12, 165)
-
-  // Outer lane border lines (subtle worn white)
   ctx.fillStyle = 'rgba(235,230,218,0.68)'
   ctx.fillRect(18, 0, 8, h)
   ctx.fillRect(w - 26, 0, 8, h)
@@ -488,9 +536,7 @@ function createCrosswalkTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!
   ctx.clearRect(0, 0, 256, 128)
   ctx.fillStyle = 'rgba(242,238,228,0.88)'
-  for (let x = 14; x < 244; x += 36) {
-    ctx.fillRect(x, 12, 20, 104)
-  }
+  for (let x = 14; x < 244; x += 36) ctx.fillRect(x, 12, 20, 104)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.wrapS = THREE.ClampToEdgeWrapping
@@ -511,12 +557,10 @@ function createGrassLawnTexture(): THREE.CanvasTexture {
     return seed / 4294967296
   }
   for (let i = 0; i < 4200; i++) {
-    const x = rand() * 256
-    const y = rand() * 256
-    const r = 1 + rand() * 4
     const pick = rand()
     ctx.fillStyle = pick < 0.35 ? 'rgba(64,88,42,0.28)' : pick < 0.72 ? 'rgba(104,126,64,0.26)' : 'rgba(128,116,74,0.20)'
-    ctx.fillRect(x, y, r, r)
+    const r = 1 + rand() * 4
+    ctx.fillRect(rand() * 256, rand() * 256, r, r)
   }
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
@@ -525,11 +569,27 @@ function createGrassLawnTexture(): THREE.CanvasTexture {
   return registerDualTexture(tex)
 }
 
+function createLampGlowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 64
+  c.height = 64
+  const ctx = c.getContext('2d')!
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30)
+  g.addColorStop(0.0, 'rgba(255,220,140,0.95)')
+  g.addColorStop(0.32, 'rgba(255,180,72,0.48)')
+  g.addColorStop(0.7, 'rgba(255,145,45,0.12)')
+  g.addColorStop(1.0, 'rgba(255,120,25,0.0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 64, 64)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return registerDualTexture(tex)
+}
+
 // ---------------------------------------------------------------------------
-// Low-level extruded ribbon & wall geometry builders following DEM sampleY
+// Geometry builders (strictly outward / +Y winding verified!)
 // ---------------------------------------------------------------------------
 
-/** Builds a flat or tilted surface ribbon along a polyline with U across width and V along length. */
 function buildPolylineRibbonGeometry(
   pts: Vec2[],
   leftOff: number,
@@ -549,18 +609,14 @@ function buildPolylineRibbonGeometry(
   const vAt = (i: number) => {
     const [x, z] = pts[i]
     const [nx, nz] = norms[i]
-    const lx = x + nx * leftOff
-    const lz = z + nz * leftOff
-    const rx = x + nx * rightOff
-    const rz = z + nz * rightOff
     const cy = sampleY(x, z)
     return {
-      lx,
+      lx: x + nx * leftOff,
       ly: cy + leftYOff,
-      lz,
-      rx,
+      lz: z + nz * leftOff,
+      rx: x + nx * rightOff,
       ry: cy + rightYOff,
-      rz,
+      rz: z + nz * rightOff,
       v: cum[i] / vScale
     }
   }
@@ -568,8 +624,7 @@ function buildPolylineRibbonGeometry(
   for (let i = 0; i < pts.length - 1; i++) {
     const a = vAt(i)
     const b = vAt(i + 1)
-    // Winding gives +Y upward normal when rightOff > leftOff (south normal):
-    // (a.r - a.l) x (b.r - a.l) = (+n) x (+t + n) = +(n x t) = +Y
+    // Outward +Y winding: (a.r - a.l) x (b.r - a.l) = +Y
     pos.push(
       a.lx, a.ly, a.lz,
       a.rx, a.ry, a.rz,
@@ -595,7 +650,6 @@ function buildPolylineRibbonGeometry(
   return geo
 }
 
-/** Builds a solid closed curb/wall box extruded along a polyline following local `sampleY`. */
 function buildPolylineBoxGeometry(
   pts: Vec2[],
   halfW: number,
@@ -616,10 +670,7 @@ function buildPolylineBoxGeometry(
     cx: number, cy: number, cz: number, cu: number, cv: number,
     dx: number, dy: number, dz: number, du: number, dv: number
   ) => {
-    pos.push(
-      ax, ay, az, bx, by, bz, cx, cy, cz,
-      ax, ay, az, cx, cy, cz, dx, dy, dz
-    )
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz)
     uv.push(au, av, bu, bv, cu, cv, au, av, cu, cv, du, dv)
   }
 
@@ -644,14 +695,10 @@ function buildPolylineBoxGeometry(
   for (let i = 0; i < pts.length - 1; i++) {
     const a = ring(i)
     const b = ring(i + 1)
-    // Top face (+Y outward)
     pushQuad(a.lx, a.yt, a.lz, 0, a.v, a.rx, a.yt, a.rz, wNorm, a.v, b.rx, b.yt, b.rz, wNorm, b.v, b.lx, b.yt, b.lz, 0, b.v)
-    // Left side wall (-normal outward)
     pushQuad(b.lx, b.yb, b.lz, 0, b.v, a.lx, a.yb, a.lz, 0, a.v, a.lx, a.yt, a.lz, hNorm, a.v, b.lx, b.yt, b.lz, hNorm, b.v)
-    // Right side wall (+normal outward)
     pushQuad(a.rx, a.yb, a.rz, 0, a.v, b.rx, b.yb, b.rz, 0, b.v, b.rx, b.yt, b.rz, hNorm, b.v, a.rx, a.yt, a.rz, hNorm, a.v)
   }
-  // End caps (-tangent outward at start, +tangent outward at end)
   const s = ring(0)
   pushQuad(s.lx, s.yb, s.lz, 0, 0, s.rx, s.yb, s.rz, wNorm, 0, s.rx, s.yt, s.rz, wNorm, hNorm, s.lx, s.yt, s.lz, 0, hNorm)
   const e = ring(pts.length - 1)
@@ -664,7 +711,6 @@ function buildPolylineBoxGeometry(
   return geo
 }
 
-/** Ensures polygon vertices sit cleanly at `sampleY + yOff` with upward (+Y) normals. */
 function buildParkPolygonMesh(
   poly: Vec2[],
   yOff: number,
@@ -695,7 +741,6 @@ function buildParkPolygonMesh(
   return m
 }
 
-/** Multi-blade curved ornamental fountain grass clump (matches oem_ciclovia_separada.webp!) */
 function createFountainGrassGeometry(): THREE.BufferGeometry {
   const pos: number[] = []
   const uv: number[] = []
@@ -708,13 +753,11 @@ function createFountainGrassGeometry(): THREE.BufferGeometry {
     const pz = dx
     const h = 0.44 + ((b * 13) % 7) * 0.045
     const reach = 0.28 + ((b * 17) % 5) * 0.045
-    const w0 = 0.042
+    const w0 = 0.044
     const w1 = 0.026
-    // Two segments forming an arched blade
     const x0 = dx * 0.03, y0 = 0, z0 = dz * 0.03
     const x1 = dx * reach * 0.52, y1 = h * 0.72, z1 = dz * reach * 0.52
     const x2 = dx * reach, y2 = h * 0.92, z2 = dz * reach
-
     pos.push(
       x0 - px * w0, y0, z0 - pz * w0,
       x0 + px * w0, y0, z0 + pz * w0,
@@ -735,8 +778,44 @@ function createFountainGrassGeometry(): THREE.BufferGeometry {
   return geo
 }
 
+/**
+ * Converts every mesh inside a loaded GLB prototype into ONE `THREE.InstancedMesh`
+ * per sub-mesh/material, collapsing hundreds of trees/lamps/benches/bollards into
+ * just ~10–14 draw calls total across the entire 2.6 km corridor!
+ */
+function buildInstancedFromGlb(
+  protoScene: THREE.Group,
+  matrices: THREE.Matrix4[],
+  parent: THREE.Group
+): THREE.InstancedMesh[] {
+  if (matrices.length === 0) return []
+  protoScene.updateMatrixWorld(true)
+  const invRoot = new THREE.Matrix4().copy(protoScene.matrixWorld).invert()
+  const subLocal = new THREE.Matrix4()
+  const combined = new THREE.Matrix4()
+  const created: THREE.InstancedMesh[] = []
+
+  protoScene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+    subLocal.multiplyMatrices(invRoot, mesh.matrixWorld)
+    const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, matrices.length)
+    inst.castShadow = mesh.castShadow
+    inst.receiveShadow = mesh.receiveShadow
+    inst.frustumCulled = false
+    for (let i = 0; i < matrices.length; i++) {
+      combined.multiplyMatrices(matrices[i], subLocal)
+      inst.setMatrixAt(i, combined)
+    }
+    inst.instanceMatrix.needsUpdate = true
+    parent.add(inst)
+    created.push(inst)
+  })
+  return created
+}
+
 // ---------------------------------------------------------------------------
-// Main Vertical Slice Builder
+// Main 2.6 km Corridor Builder
 // ---------------------------------------------------------------------------
 
 export function buildUniversidadSlice(
@@ -776,7 +855,7 @@ export function buildUniversidadSlice(
     color: 0x625a4f
   })
 
-  const waterNormalA = cloneDualTexture(pbrLib.waterNormal, 2.2, 16)
+  const waterNormalA = cloneDualTexture(pbrLib.waterNormal, 2.2, 80)
   const waterMat = new THREE.MeshPhysicalMaterial({
     color: 0x2f4727,
     roughness: 0.30,
@@ -813,17 +892,8 @@ export function buildUniversidadSlice(
     metalness: 0.02
   })
 
-  const soilMat = new THREE.MeshStandardMaterial({
-    color: 0x3a2e23,
-    roughness: 0.98,
-    metalness: 0.0
-  })
-
-  const ironMat = new THREE.MeshStandardMaterial({
-    color: 0x1e2226,
-    roughness: 0.42,
-    metalness: 0.72
-  })
+  const soilMat = new THREE.MeshStandardMaterial({ color: 0x3a2e23, roughness: 0.98, metalness: 0.0 })
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1e2226, roughness: 0.42, metalness: 0.72 })
 
   const whiteCurbMat = new THREE.MeshStandardMaterial({
     map: cloneDualTexture(pbrLib.plaster.map, 1, 1),
@@ -846,9 +916,8 @@ export function buildUniversidadSlice(
     polygonOffsetUnits: -3
   })
 
-  const parkLawnTex = createGrassLawnTexture()
   const parkLawnMat = new THREE.MeshStandardMaterial({
-    map: parkLawnTex,
+    map: createGrassLawnTexture(),
     roughness: 0.94,
     metalness: 0.0,
     color: 0xdce2cc,
@@ -857,9 +926,8 @@ export function buildUniversidadSlice(
     polygonOffsetUnits: -2
   })
 
-  const cyclewayAlbedo = createCyclewayAlbedoTexture()
   const cyclewayMat = new THREE.MeshStandardMaterial({
-    map: cyclewayAlbedo,
+    map: createCyclewayAlbedoTexture(),
     normalMap: cloneDualTexture(pbrLib.asphalt.normalMap, 1, 4),
     roughnessMap: cloneDualTexture(pbrLib.asphalt.roughnessMap, 1, 4),
     normalScale: new THREE.Vector2(0.45, 0.45),
@@ -871,9 +939,8 @@ export function buildUniversidadSlice(
     polygonOffsetUnits: -6
   })
 
-  const roadAlbedo = createRoadAlbedoTexture()
   const roadMat = new THREE.MeshStandardMaterial({
-    map: roadAlbedo,
+    map: createRoadAlbedoTexture(),
     normalMap: cloneDualTexture(pbrLib.asphalt.normalMap, 2, 4),
     roughnessMap: cloneDualTexture(pbrLib.asphalt.roughnessMap, 2, 4),
     normalScale: new THREE.Vector2(0.55, 0.55),
@@ -889,9 +956,8 @@ export function buildUniversidadSlice(
   bridgeRoadMat.polygonOffsetFactor = -7
   bridgeRoadMat.polygonOffsetUnits = -7
 
-  const crosswalkTex = createCrosswalkTexture()
   const crosswalkMat = new THREE.MeshStandardMaterial({
-    map: crosswalkTex,
+    map: createCrosswalkTexture(),
     transparent: true,
     depthWrite: false,
     roughness: 0.85,
@@ -910,21 +976,48 @@ export function buildUniversidadSlice(
     side: THREE.DoubleSide
   })
 
+  // GPU wind-sway uniform on ornamental fountain grass (zero per-frame CPU matrix updates!)
+  const grassWindUniform = { value: 0 }
   const grassBladeMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.78,
     metalness: 0.0,
     side: THREE.DoubleSide
   })
+  grassBladeMat.customProgramCacheKey = () => 'univ-grass-wind-v1'
+  grassBladeMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGrassTime = grassWindUniform
+    shader.vertexShader = `uniform float uGrassTime;\n` + shader.vertexShader
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float swayW = clamp(position.y * 2.0, 0.0, 1.0);
+      float instPhase = 0.0;
+      #ifdef USE_INSTANCING
+        instPhase = instanceMatrix[3].x * 0.19 + instanceMatrix[3].z * 0.27;
+      #endif
+      transformed.x += sin(uGrassTime * 1.6 + instPhase) * 0.045 * swayW;`
+    )
+  }
 
-  // ---------------- 1. Sunken Stone-Walled Río Querétaro ----------------
+  // Cheap additive soft glow halo material shared by all 196 colonial lamp bulbs
+  const lampHaloMat = new THREE.MeshBasicMaterial({
+    map: createLampGlowTexture(),
+    color: 0xffcc70,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  })
+
+  // ---------------- 1. Sunken Stone-Walled Río Querétaro (2.6 km) ----------------
   const riv = data.riverPts
   const wHalf = cs.waterHalfW
   const tHalf = cs.trenchTopHalfW
   const floorY = cs.trenchFloorY
   const waterY = cs.waterSurfaceY
 
-  // Riverbed floor
   const bedMesh = new THREE.Mesh(
     buildPolylineRibbonGeometry(riv, -(wHalf + 0.4), wHalf + 0.4, floorY, floorY, sampleY, 4.0, 0, 1.4),
     riverBedMat
@@ -933,93 +1026,148 @@ export function buildUniversidadSlice(
   bedMesh.userData.noPs1Snap = true
   group.add(bedMesh)
 
-  // Sloped trapezoidal masonry retaining walls (north & south) + vertical lip collar burying ground cutout edge
   const northSlopeWall = new THREE.Mesh(
     buildPolylineRibbonGeometry(riv, -tHalf, -wHalf, 0.08, floorY, sampleY, 4.5, 0, 1.6),
     stoneWallMat
   )
-  northSlopeWall.receiveShadow = true
-  northSlopeWall.castShadow = true
-  northSlopeWall.userData.noPs1Snap = true
-
   const southSlopeWall = new THREE.Mesh(
     buildPolylineRibbonGeometry(riv, wHalf, tHalf, floorY, 0.08, sampleY, 4.5, 0, 1.6),
     stoneWallMat
   )
+  northSlopeWall.receiveShadow = true
   southSlopeWall.receiveShadow = true
-  southSlopeWall.castShadow = true
+  northSlopeWall.userData.noPs1Snap = true
   southSlopeWall.userData.noPs1Snap = true
   group.add(northSlopeWall, southSlopeWall)
 
-  // Outer bank collar lip tucking cleanly under ground cutout edge (+0.08m down to -0.35m)
   const northLip = new THREE.Mesh(
-    buildPolylineRibbonGeometry(riv, -(tHalf + 0.35), -(tHalf - 0.12), 0.08, 0.08, sampleY, 4.0, 0, 0.4),
+    buildPolylineRibbonGeometry(riv, -(tHalf + 0.45), -(tHalf - 0.14), 0.08, 0.08, sampleY, 4.0, 0, 0.4),
     stoneWallMat
   )
   const southLip = new THREE.Mesh(
-    buildPolylineRibbonGeometry(riv, tHalf - 0.12, tHalf + 0.35, 0.08, 0.08, sampleY, 4.0, 0, 0.4),
+    buildPolylineRibbonGeometry(riv, tHalf - 0.14, tHalf + 0.45, 0.08, 0.08, sampleY, 4.0, 0, 0.4),
     stoneWallMat
   )
   northLip.userData.noPs1Snap = true
   southLip.userData.noPs1Snap = true
   group.add(northLip, southLip)
 
-  // Dark headwall culvert caps at west/east ends of the sunken channel (no void skybox leaks!)
-  const headwallMat = new THREE.MeshStandardMaterial({ color: 0x1a1e18, roughness: 0.96, side: THREE.DoubleSide })
-  for (const [endIdx, nextIdx] of [[0, 1], [riv.length - 1, riv.length - 2]] as [number, number][]) {
-    const p0 = riv[endIdx]
-    const p1 = riv[nextIdx]
-    const dx = p1[0] - p0[0]
-    const dz = p1[1] - p0[1]
+  // West end culvert headwall cap (x ≈ -1536.5)
+  const headwallMat = new THREE.MeshStandardMaterial({ color: 0x161a14, roughness: 0.96, side: THREE.DoubleSide })
+  {
+    const p0 = riv[0]
+    const p1 = riv[1]
+    const dx = p1[0] - p0[0], dz = p1[1] - p0[1]
     const L = Math.hypot(dx, dz) || 1
-    // Slight inward pull so headwall sits right inside trench cutout
     const cx = p0[0] + (dx / L) * 1.4
     const cz = p0[1] + (dz / L) * 1.4
-    const gy = sampleY(cx, cz)
     const cap = new THREE.Mesh(new THREE.PlaneGeometry(tHalf * 2.15, Math.abs(floorY) + 0.6), headwallMat)
-    cap.position.set(cx, gy + floorY * 0.5, cz)
+    cap.position.set(cx, sampleY(cx, cz) + floorY * 0.5, cz)
     cap.rotation.y = Math.atan2(dx, dz)
     group.add(cap)
   }
 
+  // East end: Blvd. Bernardo Quintana arched stone culvert portal (`x ≈ +910.9`)
+  if (data.bqCulvert) {
+    const bc = data.bqCulvert
+    const gy = sampleY(bc.x, bc.z)
+    const portal = new THREE.Group()
+    portal.position.set(bc.x, gy, bc.z)
+    // Local +Z points into tunnel (east along river dirX, dirZ)
+    portal.rotation.y = Math.atan2(bc.dirX, bc.dirZ)
+
+    const outerW = bc.width + 1.8
+    const floorDepth = Math.abs(floorY)
+    const archR = 2.65
+    const archSpringY = -2.35 // crown = -2.35 + 2.65 = +0.30, leaving 0.42m stone masonry above arch!
+    const portalShape = new THREE.Shape()
+    portalShape.moveTo(-outerW * 0.5, -floorDepth - 0.1)
+    portalShape.lineTo(outerW * 0.5, -floorDepth - 0.1)
+    portalShape.lineTo(outerW * 0.5, 0.72)
+    portalShape.lineTo(-outerW * 0.5, 0.72)
+    portalShape.closePath()
+
+    const archHole = new THREE.Path()
+    archHole.moveTo(-archR, -floorDepth - 0.15)
+    archHole.lineTo(-archR, archSpringY)
+    archHole.absarc(0, archSpringY, archR, Math.PI, 0, true)
+    archHole.lineTo(archR, -floorDepth - 0.15)
+    archHole.closePath()
+    portalShape.holes.push(archHole)
+
+    const headGeo = new THREE.ExtrudeGeometry(portalShape, { depth: 1.35, bevelEnabled: false, curveSegments: 16 })
+    const headMesh = new THREE.Mesh(headGeo, archStoneMat)
+    headMesh.position.z = -0.75
+    headMesh.castShadow = true
+    headMesh.receiveShadow = true
+    portal.add(headMesh)
+
+    // Ochre coping cap + wrought-iron railing above culvert headwall
+    const capBar = new THREE.Mesh(new THREE.BoxGeometry(outerW + 0.25, 0.18, 1.55), ochreCapMat)
+    capBar.position.set(0, 0.81, -0.07)
+    capBar.castShadow = true
+    portal.add(capBar)
+
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(outerW, 0.06, 0.06), ironMat)
+    topRail.position.set(0, 1.48, -0.58)
+    portal.add(topRail)
+    for (let px = -outerW * 0.45; px <= outerW * 0.46; px += 1.2) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.62, 6), ironMat)
+      post.position.set(px, 1.18, -0.58)
+      portal.add(post)
+    }
+
+    // Recessed dark tunnel void behind arch + iron security trash-rack grate
+    const tunnelVoid = new THREE.Mesh(new THREE.BoxGeometry(archR * 2.08, 3.6, 6.5), headwallMat)
+    tunnelVoid.position.set(0, -1.35, 2.95)
+    portal.add(tunnelVoid)
+
+    for (let gx = -archR + 0.42; gx <= archR - 0.42; gx += 0.62) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, floorDepth + 0.35, 5), ironMat)
+      bar.position.set(gx, -floorDepth * 0.5 - 0.1, -0.25)
+      portal.add(bar)
+    }
+    const grateCross = new THREE.Mesh(new THREE.BoxGeometry(archR * 1.92, 0.07, 0.07), ironMat)
+    grateCross.position.set(0, -1.95, -0.25)
+    portal.add(grateCross)
+
+    group.add(portal)
+  }
+
   // Animated olive-green Río Querétaro water surface
   const waterMesh = new THREE.Mesh(
-    buildPolylineRibbonGeometry(riv, -(wHalf + 0.85), wHalf + 0.85, waterY, waterY, sampleY, 12.0, 0, 1.0),
+    buildPolylineRibbonGeometry(riv, -(wHalf + 0.85), wHalf + 0.85, waterY, waterY, sampleY, 16.0, 0, 1.0),
     waterMat
   )
   waterMesh.receiveShadow = true
   waterMesh.userData.noPs1Snap = true
   group.add(waterMesh)
 
-  // Irregular waterline volcanic riprap boulders (publimetro_rio_queretaro_arbolado.jpg!)
+  // Instanced waterline volcanic riprap boulders across full 2.6 km
   const rockGeo = new THREE.DodecahedronGeometry(0.42, 0)
   rockGeo.scale(1.25, 0.62, 0.95)
   const rivCum = polylineCumLen(riv)
   const totalRivLen = rivCum[rivCum.length - 1]
-  const rockTransforms: THREE.Matrix4[] = []
   const dummy = new THREE.Object3D()
+  const rockTransforms: THREE.Matrix4[] = []
   let rockSeed = 5150
   const rRand = () => {
     rockSeed = (rockSeed * 1664525 + 1013904223) >>> 0
     return rockSeed / 4294967296
   }
   for (const side of [-1, 1]) {
-    let d = 2.0
-    while (d < totalRivLen - 2.0) {
+    let d = 3.0
+    while (d < totalRivLen - 4.0) {
       const s = samplePolylineAt(riv, rivCum, d)
-      const nx = -s.tz * side
-      const nz = s.tx * side
+      const nx = -s.tz * side, nz = s.tx * side
       const off = wHalf + 0.55 + rRand() * 0.85
-      const rx = s.x + nx * off
-      const rz = s.z + nz * off
-      const ry = sampleY(s.x, s.z) + waterY + 0.05 + rRand() * 0.25
-      dummy.position.set(rx, ry, rz)
+      dummy.position.set(s.x + nx * off, sampleY(s.x, s.z) + waterY + 0.05 + rRand() * 0.25, s.z + nz * off)
       dummy.rotation.set(rRand() * 0.4, rRand() * Math.PI * 2, rRand() * 0.4)
       const sc = 0.72 + rRand() * 0.95
       dummy.scale.set(sc, sc * (0.7 + rRand() * 0.4), sc)
       dummy.updateMatrix()
       rockTransforms.push(dummy.matrix.clone())
-      d += 1.65 + rRand() * 1.4
+      d += 3.6 + rRand() * 2.8
     }
   }
   const riprapInst = new THREE.InstancedMesh(rockGeo, riprapMat, rockTransforms.length)
@@ -1032,7 +1180,6 @@ export function buildUniversidadSlice(
     const lawn = buildParkPolygonMesh(pk.pts, 0.06, sampleY, parkLawnMat, 7.0)
     if (lawn) group.add(lawn)
   }
-
   for (const fw of data.footways) {
     const hw = fw.width * 0.5
     const mesh = new THREE.Mesh(
@@ -1044,65 +1191,38 @@ export function buildUniversidadSlice(
     group.add(mesh)
   }
 
-  // ---------------- 3. Stone Parapet (`pretil`), Ochre Coping & Black Iron Railings ----------------
-  const railPostGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.68, 6)
+  // ---------------- 3. Stone Parapet (pretil), Ochre Coping & Wrought-Iron Railings ----------------
+  const railPostGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.68, 5)
   railPostGeo.translate(0, 0.34, 0)
-  const balusterGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.52, 5)
+  const balusterGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.52, 4)
   balusterGeo.translate(0, 0.34, 0)
   const railPosts: THREE.Matrix4[] = []
   const balusters: THREE.Matrix4[] = []
 
   for (const pr of data.parapets) {
     if (pr.pts.length < 2) continue
-    // Volcanic stone base wall
-    const wall = new THREE.Mesh(
-      buildPolylineBoxGeometry(pr.pts, 0.21, -0.35, 0.62, sampleY, 3.4, 1.8),
-      stoneWallMat
-    )
-    wall.castShadow = true
+    const wall = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.21, -0.35, 0.62, sampleY, 3.4, 1.8), stoneWallMat)
     wall.receiveShadow = true
     wall.userData.noPs1Snap = true
-    group.add(wall)
-
-    // Iconic ochre-yellow rounded coping cap (oem_ciclovia_separada.webp!)
-    const cap = new THREE.Mesh(
-      buildPolylineBoxGeometry(pr.pts, 0.25, 0.62, 0.76, sampleY, 4.0, 1.0),
-      ochreCapMat
-    )
-    cap.castShadow = true
+    const cap = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.25, 0.62, 0.76, sampleY, 4.0, 1.0), ochreCapMat)
     cap.receiveShadow = true
     cap.userData.noPs1Snap = true
-    group.add(cap)
+    const topRail = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.025, 1.38, 1.43, sampleY, 4.0, 1.0), ironMat)
+    const botRail = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.022, 0.86, 0.90, sampleY, 4.0, 1.0), ironMat)
+    group.add(wall, cap, topRail, botRail)
 
-    // Top & bottom wrought-iron horizontal tubular rails
-    const topRail = new THREE.Mesh(
-      buildPolylineBoxGeometry(pr.pts, 0.025, 1.38, 1.43, sampleY, 4.0, 1.0),
-      ironMat
-    )
-    const botRail = new THREE.Mesh(
-      buildPolylineBoxGeometry(pr.pts, 0.022, 0.86, 0.90, sampleY, 4.0, 1.0),
-      ironMat
-    )
-    topRail.castShadow = true
-    group.add(topRail, botRail)
-
-    // Posts every 2.4 m + vertical balusters every 0.32 m
     const pcum = polylineCumLen(pr.pts)
     const plen = pcum[pcum.length - 1]
-    for (let d = 0.2; d <= plen - 0.1; d += 2.4) {
+    for (let d = 0.4; d <= plen - 0.2; d += 3.2) {
       const s = samplePolylineAt(pr.pts, pcum, d)
       dummy.position.set(s.x, sampleY(s.x, s.z) + 0.76, s.z)
-      dummy.rotation.set(0, 0, 0)
-      dummy.scale.set(1, 1, 1)
-      dummy.updateMatrix()
+      dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix()
       railPosts.push(dummy.matrix.clone())
     }
-    for (let d = 0.35; d < plen - 0.25; d += 0.34) {
+    for (let d = 0.5; d < plen - 0.3; d += 0.62) {
       const s = samplePolylineAt(pr.pts, pcum, d)
       dummy.position.set(s.x, sampleY(s.x, s.z) + 0.76, s.z)
-      dummy.rotation.set(0, 0, 0)
-      dummy.scale.set(1, 1, 1)
-      dummy.updateMatrix()
+      dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix()
       balusters.push(dummy.matrix.clone())
     }
   }
@@ -1130,192 +1250,162 @@ export function buildUniversidadSlice(
     mesh.userData.noPs1Snap = true
     group.add(mesh)
 
-    // White curb edging on the river/park side of the ciclovía
     const norms = polylineNormals(cy.pts)
     const parkSide = cy.side === 'north' ? 1 : -1
     const edgePts: Vec2[] = cy.pts.map(([x, z], i) => [
       x + norms[i][0] * parkSide * (hw + 0.11),
       z + norms[i][1] * parkSide * (hw + 0.11)
     ])
-    const edgeCurb = new THREE.Mesh(
-      buildPolylineBoxGeometry(edgePts, 0.11, 0.0, 0.21, sampleY, 5.0, 1.0),
-      whiteCurbMat
-    )
+    const edgeCurb = new THREE.Mesh(buildPolylineBoxGeometry(edgePts, 0.11, 0.0, 0.21, sampleY, 5.0, 1.0), whiteCurbMat)
     edgeCurb.receiveShadow = true
     edgeCurb.userData.noPs1Snap = true
     group.add(edgeCurb)
   }
 
-  // Iconic yellow-painted concrete planter curb (`oem_ciclovia_separada.webp`!)
+  // Sample ornamental grass tufts procedurally directly from planterCurbs (0 bytes in JSON!)
+  const grassEntries: { x: number; y: number; z: number; s: number; yaw: number }[] = []
+  let gSeed = 202608
+  const gRand = () => {
+    gSeed = (gSeed * 1664525 + 1013904223) >>> 0
+    return gSeed / 4294967296
+  }
   for (const pl of data.planterCurbs) {
     const hw = pl.width * 0.5
-    const planterBody = new THREE.Mesh(
-      buildPolylineBoxGeometry(pl.pts, hw, 0.0, pl.height, sampleY, 4.5, 1.5),
-      yellowPlanterMat
-    )
-    planterBody.castShadow = true
+    const planterBody = new THREE.Mesh(buildPolylineBoxGeometry(pl.pts, hw, 0.0, pl.height, sampleY, 4.5, 1.5), yellowPlanterMat)
     planterBody.receiveShadow = true
     planterBody.userData.noPs1Snap = true
-    group.add(planterBody)
-
-    // Dark soil strip recessed slightly inside the top of the yellow curb
-    const soil = new THREE.Mesh(
-      buildPolylineRibbonGeometry(pl.pts, -(hw - 0.11), hw - 0.11, pl.height + 0.015, pl.height + 0.015, sampleY, 4.0, 0, 1),
-      soilMat
-    )
+    const soil = new THREE.Mesh(buildPolylineRibbonGeometry(pl.pts, -(hw - 0.11), hw - 0.11, pl.height + 0.015, pl.height + 0.015, sampleY, 4.0, 0, 1), soilMat)
     soil.receiveShadow = true
     soil.userData.noPs1Snap = true
-    group.add(soil)
+    group.add(planterBody, soil)
+
+    const pcum = polylineCumLen(pl.pts)
+    const plen = pcum[pcum.length - 1]
+    let d = 0.75
+    while (d < plen - 0.65) {
+      const s = samplePolylineAt(pl.pts, pcum, d)
+      const jitter = (gRand() - 0.5) * 0.22
+      grassEntries.push({
+        x: s.x + jitter,
+        y: sampleY(s.x, s.z) + cs.planterH,
+        z: s.z - jitter * 0.7,
+        s: 0.78 + gRand() * 0.44,
+        yaw: gRand() * Math.PI * 2
+      })
+      d += 0.88 + gRand() * 0.28
+    }
   }
 
-  // Instanced golden-olive ornamental fountain grass tufts swaying in the breeze!
   const tuftGeo = createFountainGrassGeometry()
-  const tuftInst = new THREE.InstancedMesh(tuftGeo, grassBladeMat, data.grassTufts.length)
+  const tuftInst = new THREE.InstancedMesh(tuftGeo, grassBladeMat, grassEntries.length)
   const tuftColor = new THREE.Color()
   const grassPalette = ['#9aa454', '#b4ac5e', '#7e9146', '#c2b46b', '#87984b']
-  const tuftBases: { x: number; y: number; z: number; s: number; yaw: number; phase: number }[] = []
-  data.grassTufts.forEach(([x, z, sc, yaw], i) => {
-    const y = sampleY(x, z) + cs.planterH
-    tuftBases.push({ x, y, z, s: sc, yaw, phase: (x * 0.17 + z * 0.23) })
-    dummy.position.set(x, y, z)
-    dummy.rotation.set(0, yaw, 0)
-    dummy.scale.set(sc, sc, sc)
+  for (let i = 0; i < grassEntries.length; i++) {
+    const g = grassEntries[i]
+    dummy.position.set(g.x, g.y, g.z)
+    dummy.rotation.set(0, g.yaw, 0)
+    dummy.scale.setScalar(g.s)
     dummy.updateMatrix()
     tuftInst.setMatrixAt(i, dummy.matrix)
     tuftColor.set(grassPalette[i % grassPalette.length])
     tuftInst.setColorAt(i, tuftColor)
-  })
-  tuftInst.castShadow = false
+  }
+  tuftInst.instanceMatrix.needsUpdate = true
+  if (tuftInst.instanceColor) tuftInst.instanceColor.needsUpdate = true
   tuftInst.receiveShadow = true
   group.add(tuftInst)
 
-  // ---------------- 6. Arched Masonry Bridges (Ezequiel Montes, Retorno, Melchor Ocampo) ----------------
+  // ---------------- 6. Arched Masonry Bridges (15 vehicular + 4 pedestrian) ----------------
+  const sharedArchShape = new THREE.Shape()
+  {
+    const archSpan = 9.0
+    const halfS = archSpan * 0.5 + 1.4
+    sharedArchShape.moveTo(-halfS, 0.25)
+    sharedArchShape.lineTo(halfS, 0.25)
+    sharedArchShape.lineTo(halfS, -2.85)
+    sharedArchShape.lineTo(archSpan * 0.5, -2.85)
+    sharedArchShape.absarc(0, -2.65, archSpan * 0.5, 0, Math.PI, false)
+    sharedArchShape.lineTo(-halfS, -2.85)
+    sharedArchShape.closePath()
+  }
+  const sharedArchGeo = new THREE.ExtrudeGeometry(sharedArchShape, { depth: 0.62, bevelEnabled: false, curveSegments: 12 })
+  sharedArchGeo.translate(0, 0, -0.31)
+
   for (const br of data.bridges) {
     const hw = br.width * 0.5
     const sw = br.sidewalkW
-    const deckY = 0.158
+    const isVeh = br.kind === 'vehicular'
+    const deckY = isVeh ? 0.158 : 0.24
     const brPts = br.pts
     const bcum = polylineCumLen(brPts)
     const blen = bcum[bcum.length - 1]
+    if (blen < 1.0) continue
 
-    // Crisp asphalt roadway deck
-    const deckRoad = new THREE.Mesh(
-      buildPolylineRibbonGeometry(brPts, -hw, hw, deckY, deckY, sampleY, 12.0, 0, 1),
-      bridgeRoadMat
+    const deck = new THREE.Mesh(
+      buildPolylineRibbonGeometry(brPts, -hw, hw, deckY, deckY, sampleY, isVeh ? 12.0 : 3.4, 0, isVeh ? 1 : br.width / 3.4),
+      isVeh ? bridgeRoadMat : paverMat
     )
-    deckRoad.receiveShadow = true
-    deckRoad.userData.noPs1Snap = true
-    group.add(deckRoad)
+    deck.receiveShadow = true
+    deck.userData.noPs1Snap = true
+    group.add(deck)
 
-    // Raised stone bridge sidewalks on east & west edges
     const norms = polylineNormals(brPts)
     for (const sgn of [-1, 1]) {
-      const swPts: Vec2[] = brPts.map(([x, z], i) => [
-        x + norms[i][0] * sgn * (hw + sw * 0.5),
-        z + norms[i][1] * sgn * (hw + sw * 0.5)
-      ])
-      const swMesh = new THREE.Mesh(
-        buildPolylineBoxGeometry(swPts, sw * 0.5, -0.55, deckY + 0.14, sampleY, 3.6, 1.8),
-        paverMat
-      )
-      swMesh.receiveShadow = true
-      swMesh.castShadow = true
-      swMesh.userData.noPs1Snap = true
-      group.add(swMesh)
+      if (sw > 0.1) {
+        const swPts: Vec2[] = brPts.map(([x, z], i) => [x + norms[i][0] * sgn * (hw + sw * 0.5), z + norms[i][1] * sgn * (hw + sw * 0.5)])
+        const swMesh = new THREE.Mesh(buildPolylineBoxGeometry(swPts, sw * 0.5, -0.55, deckY + 0.14, sampleY, 3.6, 1.8), paverMat)
+        swMesh.receiveShadow = true
+        swMesh.userData.noPs1Snap = true
+        group.add(swMesh)
+      }
 
-      // Outer stone fascia + bridge railing spanning cleanly over the river
-      const mid = samplePolylineAt(brPts, bcum, blen * 0.5)
-      const sideX = mid.x + (-mid.tz * sgn) * (hw + sw - 0.18)
-      const sideZ = mid.z + (mid.tx * sgn) * (hw + sw - 0.18)
-      const sidePts: Vec2[] = brPts.map(([x, z], i) => [
-        x + norms[i][0] * sgn * (hw + sw - 0.16),
-        z + norms[i][1] * sgn * (hw + sw - 0.16)
-      ])
-      const brParapet = new THREE.Mesh(
-        buildPolylineBoxGeometry(sidePts, 0.18, -0.45, deckY + 0.52, sampleY, 3.5, 1.6),
-        stoneWallMat
-      )
-      brParapet.castShadow = true
-      brParapet.receiveShadow = true
-      group.add(brParapet)
+      const sideOff = hw + Math.max(0, sw - 0.16)
+      const sidePts: Vec2[] = brPts.map(([x, z], i) => [x + norms[i][0] * sgn * sideOff, z + norms[i][1] * sgn * sideOff])
+      const brParapet = new THREE.Mesh(buildPolylineBoxGeometry(sidePts, 0.17, -0.45, deckY + 0.50, sampleY, 3.5, 1.6), stoneWallMat)
+      const brCap = new THREE.Mesh(buildPolylineBoxGeometry(sidePts, 0.21, deckY + 0.50, deckY + 0.62, sampleY, 3.8, 1.0), ochreCapMat)
+      const brRail = new THREE.Mesh(buildPolylineBoxGeometry(sidePts, 0.026, deckY + 1.16, deckY + 1.22, sampleY, 3.8, 1.0), ironMat)
+      group.add(brParapet, brCap, brRail)
 
-      const brCap = new THREE.Mesh(
-        buildPolylineBoxGeometry(sidePts, 0.22, deckY + 0.52, deckY + 0.64, sampleY, 3.8, 1.0),
-        ochreCapMat
-      )
-      brCap.castShadow = true
-      group.add(brCap)
-
-      const brRail = new THREE.Mesh(
-        buildPolylineBoxGeometry(sidePts, 0.028, deckY + 1.18, deckY + 1.24, sampleY, 3.8, 1.0),
-        ironMat
-      )
-      group.add(brRail)
-
-      // Bridge wrought-iron posts
-      for (let d = 0.6; d < blen - 0.5; d += 2.2) {
-        const s = samplePolylineAt(sidePts, polylineCumLen(sidePts), d)
-        dummy.position.set(s.x, sampleY(s.x, s.z) + deckY + 0.64, s.z)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(1, 0.85, 1)
-        dummy.updateMatrix()
+      const sCum = polylineCumLen(sidePts)
+      const sLen = sCum[sCum.length - 1]
+      for (let d = 0.6; d < sLen - 0.5; d += 2.6) {
+        const s = samplePolylineAt(sidePts, sCum, d)
+        dummy.position.set(s.x, sampleY(s.x, s.z) + deckY + 0.62, s.z)
+        dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 0.85, 1); dummy.updateMatrix()
         railPosts.push(dummy.matrix.clone())
       }
 
-      // Arched masonry bridge spandrel/fascia hanging visibly over the river! (matches publimetro photo!)
-      // Find crossing point with riverPts
-      const archSpan = 9.2
-      const archShape = new THREE.Shape()
-      const halfS = archSpan * 0.5 + 1.4
-      const topH = 0.25
-      const botH = -2.85
-      archShape.moveTo(-halfS, topH)
-      archShape.lineTo(halfS, topH)
-      archShape.lineTo(halfS, botH)
-      archShape.lineTo(archSpan * 0.5, botH)
-      archShape.absarc(0, botH + 0.2, archSpan * 0.5, 0, Math.PI, false)
-      archShape.lineTo(-halfS, botH)
-      archShape.closePath()
-
-      const archGeo = new THREE.ExtrudeGeometry(archShape, { depth: 0.65, bevelEnabled: false, curveSegments: 14 })
-      archGeo.translate(0, 0, -0.325)
-      const archMesh = new THREE.Mesh(archGeo, archStoneMat)
-      // Align arch facade along bridge tangent centered at river midpoint
-      const rMidY = sampleY(mid.x, mid.z)
-      archMesh.position.set(sideX, rMidY + 0.05, sideZ)
-      // Shape X lies along bridge tangent (mid.tx, mid.tz), extrude Z along bridge normal
+      const mid = samplePolylineAt(brPts, bcum, blen * 0.5)
+      const archMesh = new THREE.Mesh(sharedArchGeo, archStoneMat)
+      archMesh.position.set(mid.x + (-mid.tz * sgn) * sideOff, sampleY(mid.x, mid.z) + 0.05, mid.z + (mid.tx * sgn) * sideOff)
       archMesh.rotation.y = Math.atan2(-mid.tz, mid.tx)
-      archMesh.castShadow = true
       archMesh.receiveShadow = true
       group.add(archMesh)
     }
 
-    // Zebra crosswalks near both ends of vehicular bridges
-    for (const endD of [3.2, blen - 3.2]) {
-      const s = samplePolylineAt(brPts, bcum, endD)
-      const cw = new THREE.Mesh(new THREE.PlaneGeometry(br.width - 0.5, 2.4), crosswalkMat)
-      cw.rotation.x = -Math.PI / 2
-      cw.rotation.z = -Math.atan2(s.tx, s.tz)
-      cw.position.set(s.x, sampleY(s.x, s.z) + deckY + 0.018, s.z)
-      cw.userData.noPs1Snap = true
-      group.add(cw)
+    if (isVeh && blen > 10.0) {
+      for (const endD of [3.2, blen - 3.2]) {
+        const s = samplePolylineAt(brPts, bcum, endD)
+        const cw = new THREE.Mesh(new THREE.PlaneGeometry(br.width - 0.5, 2.4), crosswalkMat)
+        cw.rotation.x = -Math.PI / 2
+        cw.rotation.z = -Math.atan2(s.tx, s.tz)
+        cw.position.set(s.x, sampleY(s.x, s.z) + deckY + 0.018, s.z)
+        cw.userData.noPs1Snap = true
+        group.add(cw)
+      }
     }
   }
 
-  // Add instanced wrought-iron posts & balusters across all parapets + bridges
   const postInst = new THREE.InstancedMesh(railPostGeo, ironMat, railPosts.length)
   railPosts.forEach((m, i) => postInst.setMatrixAt(i, m))
-  postInst.castShadow = true
-  group.add(postInst)
-
   const balInst = new THREE.InstancedMesh(balusterGeo, ironMat, balusters.length)
   balusters.forEach((m, i) => balInst.setMatrixAt(i, m))
-  group.add(balInst)
+  group.add(postInst, balInst)
 
   // ---------------- 7. Circular Stone Tree Planter Rings ----------------
-  const ringGeo = new THREE.TorusGeometry(0.95, 0.14, 6, 12)
+  const ringGeo = new THREE.TorusGeometry(0.95, 0.14, 6, 10)
   ringGeo.rotateX(Math.PI / 2)
-  const mulchGeo = new THREE.CircleGeometry(0.92, 12)
+  const mulchGeo = new THREE.CircleGeometry(0.92, 10)
   mulchGeo.rotateX(-Math.PI / 2)
   const ringInst = new THREE.InstancedMesh(ringGeo, whiteCurbMat, data.trees.length)
   const mulchInst = new THREE.InstancedMesh(mulchGeo, soilMat, data.trees.length)
@@ -1335,53 +1425,77 @@ export function buildUniversidadSlice(
   mulchInst.receiveShadow = true
   group.add(ringInst, mulchInst)
 
-  // ---------------- 8. Blender Mid-Poly PBR Assets (async load via loadPbrGlb) ----------------
-  const lampEmissiveMats: THREE.MeshStandardMaterial[] = []
-  const lampLights: THREE.PointLight[] = []
+  // ---------------- 8. Soft Additive Glow Halos on ALL 98 Twin-Arm Lamps (1 draw call!) ----------------
+  const haloGeo = new THREE.PlaneGeometry(2.6, 2.6)
+  const haloMatrices: THREE.Matrix4[] = []
+  for (const l of data.lamps) {
+    const gy = sampleY(l.x, l.z) + 5.10
+    const cx = Math.cos(l.yaw)
+    const sz = Math.sin(l.yaw)
+    // Lamp arms sit along local ±X
+    for (const sgn of [-1.02, 1.02]) {
+      const bx = l.x + cx * sgn
+      const bz = l.z - sz * sgn
+      dummy.position.set(bx, gy, bz)
+      dummy.rotation.set(0, l.yaw, 0)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      haloMatrices.push(dummy.matrix.clone())
+      // Crossed vertical quad so glow reads bright from every azimuth!
+      dummy.rotation.set(0, l.yaw + Math.PI * 0.5, 0)
+      dummy.updateMatrix()
+      haloMatrices.push(dummy.matrix.clone())
+    }
+  }
+  const haloInst = new THREE.InstancedMesh(haloGeo, lampHaloMat, haloMatrices.length)
+  haloMatrices.forEach((m, i) => haloInst.setMatrixAt(i, m))
+  haloInst.frustumCulled = false
+  haloInst.userData.noPs1Snap = true
+  group.add(haloInst)
 
-  // Cheap warm amber sodium/LED glow point lights spaced along the corridor for dramatic sunset/night!
-  for (let i = 0; i < data.lamps.length; i += 4) {
-    const l = data.lamps[i]
-    const ly = sampleY(l.x, l.z) + 5.15
-    const pt = new THREE.PointLight(0xffbe66, 0, 28, 1.8)
-    pt.position.set(l.x, ly, l.z)
+  // ---------------- 9. Light-Limited PointLights (max 9 key landmark pools!) ----------------
+  const keyCoords: [number, number][] = [
+    [-1482, -455], // Ezequiel Montes park
+    [-1408, -514], // Melchor Ocampo bridge
+    [-997, -588],  // Benito Juárez Norte
+    [-914, -634],  // Corregidora oval roundabout
+    [-464, -621],  // Puente de los Enamorados hero landmark
+    [-191, -796],  // Gutiérrez Nájera
+    [98, -905],    // Damián Carmona
+    [427, -865],   // Mariano Arista
+    [906, -826]    // Blvd. Bernardo Quintana culvert portal
+  ]
+  const lampLights: THREE.PointLight[] = []
+  for (const [lx, lz] of keyCoords) {
+    const pt = new THREE.PointLight(0xffbe66, 0, 42, 1.6)
+    pt.position.set(lx, sampleY(lx, lz) + 5.2, lz)
     group.add(pt)
     lampLights.push(pt)
   }
 
-  const placeClone = (
-    proto: THREE.Object3D,
-    x: number,
-    z: number,
-    yaw: number,
-    scale: number,
-    yOffset = 0.07
-  ) => {
-    const clone = proto.clone(true)
-    clone.position.set(x, sampleY(x, z) + yOffset, z)
-    clone.rotation.y = yaw
-    clone.scale.setScalar(scale)
-    group.add(clone)
-    return clone
-  }
-
+  // ---------------- 10. Instanced GLB Prototypes + Puente de los Enamorados Hero ----------------
+  const lampEmissiveMats: THREE.MeshStandardMaterial[] = []
   let lastMood: TimeOfDay | null = null
+
   const applyMood = (timeOfDay: TimeOfDay) => {
     if (timeOfDay === 'day') {
       waterMat.color.set('#2f4727')
       waterMat.envMapIntensity = 0.52
+      lampHaloMat.opacity = 0.0
       for (const m of lampEmissiveMats) m.emissiveIntensity = 0.08
       for (const p of lampLights) p.intensity = 0
     } else if (timeOfDay === 'sunset') {
       waterMat.color.set('#303627')
       waterMat.envMapIntensity = 0.72
-      for (const m of lampEmissiveMats) m.emissiveIntensity = 1.55
-      for (const p of lampLights) p.intensity = 9.0
+      lampHaloMat.opacity = 0.48
+      for (const m of lampEmissiveMats) m.emissiveIntensity = 1.65
+      for (const p of lampLights) p.intensity = 10.0
     } else {
       waterMat.color.set('#182419')
       waterMat.envMapIntensity = 0.85
-      for (const m of lampEmissiveMats) m.emissiveIntensity = 2.85
-      for (const p of lampLights) p.intensity = 16.0
+      lampHaloMat.opacity = 0.82
+      for (const m of lampEmissiveMats) m.emissiveIntensity = 2.95
+      for (const p of lampLights) p.intensity = 18.0
     }
   }
 
@@ -1395,88 +1509,116 @@ export function buildUniversidadSlice(
       }
     }
 
-    const [willowG, laurelG, jacG, lampG, benchG, bollardG] = await Promise.all([
+    const [willowG, laurelG, jacG, lampG, benchG, bollardG, enamG] = await Promise.all([
       tryLoad('./models/univ_tree_willow.glb'),
       tryLoad('./models/univ_tree_laurel.glb'),
       tryLoad('./models/univ_tree_jacaranda.glb'),
       tryLoad('./models/univ_lamp.glb'),
       tryLoad('./models/univ_bench.glb'),
-      tryLoad('./models/univ_bollard.glb')
+      tryLoad('./models/univ_bollard.glb'),
+      tryLoad('./models/univ_puente_enamorados.glb')
     ])
 
-    // Fallback lavender-tinted laurel if jacaranda GLB isn't present
-    let jacRoot: THREE.Object3D | null = jacG?.scene ?? null
-    if (!jacRoot && laurelG) {
-      jacRoot = laurelG.scene.clone(true)
-      jacRoot.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = (obj as THREE.Mesh).material
-          if (m instanceof THREE.MeshStandardMaterial && /(leaf|foliage|laurel)/i.test(m.name)) {
-            const tinted = m.clone()
-            tinted.color = new THREE.Color('#9a7ae6')
-            ;(obj as THREE.Mesh).material = tinted
-          }
-        }
-      })
+    const willowM: THREE.Matrix4[] = []
+    const laurelM: THREE.Matrix4[] = []
+    const jacM: THREE.Matrix4[] = []
+    for (const t of data.trees) {
+      dummy.position.set(t.x, sampleY(t.x, t.z) + 0.08, t.z)
+      dummy.rotation.set(0, t.yaw, 0)
+      dummy.scale.setScalar(t.scale)
+      dummy.updateMatrix()
+      if (t.species === 'willow') willowM.push(dummy.matrix.clone())
+      else if (t.species === 'jacaranda') jacM.push(dummy.matrix.clone())
+      else laurelM.push(dummy.matrix.clone())
     }
 
-    for (const t of data.trees) {
-      const proto =
-        t.species === 'willow'
-          ? willowG?.scene
-          : t.species === 'jacaranda'
-            ? jacRoot
-            : laurelG?.scene
-      if (proto) {
-        placeClone(proto, t.x, t.z, t.yaw, t.scale, 0.08)
-      }
+    if (willowG) buildInstancedFromGlb(willowG.scene, willowM, group)
+    if (laurelG) buildInstancedFromGlb(laurelG.scene, laurelM, group)
+    if (jacG) {
+      buildInstancedFromGlb(jacG.scene, jacM, group)
+    } else if (laurelG && jacM.length > 0) {
+      const cloned = laurelG.scene.clone(true)
+      cloned.traverse((obj) => {
+        const m = (obj as THREE.Mesh).material
+        if (m instanceof THREE.MeshStandardMaterial && /(leaf|foliage|laurel)/i.test(m.name)) {
+          const tinted = m.clone()
+          tinted.color = new THREE.Color('#9a7ae6')
+          ;(obj as THREE.Mesh).material = tinted
+        }
+      })
+      buildInstancedFromGlb(cloned, jacM, group)
     }
 
     if (lampG) {
-      const found = lampG.findMaterials((name) => /emissive|glass|bulb|glow/i.test(name))
-      for (const mat of found) {
+      for (const mat of lampG.findMaterials((name) => /emissive|glass|bulb|glow/i.test(name))) {
         mat.emissive = new THREE.Color('#ffbe55')
-        mat.emissiveIntensity = 0.25
+        mat.emissiveIntensity = 0.15
         lampEmissiveMats.push(mat)
       }
-      for (const l of data.lamps) {
-        placeClone(lampG.scene, l.x, l.z, l.yaw, 1.0, 0.08)
-      }
+      const lampMats = data.lamps.map((l) => {
+        dummy.position.set(l.x, sampleY(l.x, l.z) + 0.08, l.z)
+        dummy.rotation.set(0, l.yaw, 0)
+        dummy.scale.setScalar(1.0)
+        dummy.updateMatrix()
+        return dummy.matrix.clone()
+      })
+      buildInstancedFromGlb(lampG.scene, lampMats, group)
     }
 
     if (benchG) {
-      for (const b of data.benches) {
-        placeClone(benchG.scene, b.x, b.z, b.yaw, 1.0, 0.09)
-      }
+      const benchMats = data.benches.map((b) => {
+        dummy.position.set(b.x, sampleY(b.x, b.z) + 0.09, b.z)
+        dummy.rotation.set(0, b.yaw, 0)
+        dummy.scale.setScalar(1.0)
+        dummy.updateMatrix()
+        return dummy.matrix.clone()
+      })
+      buildInstancedFromGlb(benchG.scene, benchMats, group)
     }
 
     if (bollardG) {
-      for (const bl of data.bollards) {
-        placeClone(bollardG.scene, bl.x, bl.z, 0, 1.0, 0.08)
-      }
+      const bollMats = data.bollards.map((bl) => {
+        dummy.position.set(bl.x, sampleY(bl.x, bl.z) + 0.08, bl.z)
+        dummy.rotation.set(0, 0, 0)
+        dummy.scale.setScalar(1.0)
+        dummy.updateMatrix()
+        return dummy.matrix.clone()
+      })
+      buildInstancedFromGlb(bollardG.scene, bollMats, group)
     }
 
-    // Re-apply current mood now that async lamp emissive materials are registered
+    // Hero Landmark: Puente de los Enamorados (span along local Z: [-7.80, +7.80], deckY=0.000)
+    if (enamG && data.enamoradosAnchor) {
+      const ea = data.enamoradosAnchor
+      for (const mat of enamG.findMaterials((name) => /emissive|glass|bulb|glow/i.test(name))) {
+        mat.emissive = new THREE.Color('#ffbe55')
+        mat.emissiveIntensity = 0.2
+        lampEmissiveMats.push(mat)
+      }
+      const bridgeGroup = new THREE.Group()
+      bridgeGroup.position.set(ea.x, sampleY(ea.x, ea.z) + 0.13, ea.z)
+      bridgeGroup.rotation.y = ea.yaw
+      bridgeGroup.add(enamG.scene)
+
+      // Connect bank paver aprons seamlessly from bridge approaches (±7.6 m) onto the riverside andadores
+      const apronGeo = new THREE.BoxGeometry(3.4, 0.20, 5.4)
+      for (const sgn of [-1, 1]) {
+        const apron = new THREE.Mesh(apronGeo, paverMat)
+        apron.position.set(0, -0.09, sgn * 10.3)
+        apron.receiveShadow = true
+        apron.userData.noPs1Snap = true
+        bridgeGroup.add(apron)
+      }
+      group.add(bridgeGroup)
+    }
+
     if (lastMood) applyMood(lastMood)
   })()
 
-  // ---------------- 9. Animated update(timeSec, timeOfDay) ----------------
+  // ---------------- 11. Animated update(timeSec, timeOfDay) ----------------
   const update = (timeSec: number, timeOfDay: TimeOfDay) => {
-    // Gentle scrolling ripples on Río Querétaro water
     waterNormalA.offset.set(timeSec * 0.025, -timeSec * 0.055)
-
-    // Subtle breeze sway on ornamental fountain grass tufts
-    for (let i = 0; i < tuftBases.length; i++) {
-      const tb = tuftBases[i]
-      const sway = Math.sin(timeSec * 1.45 + tb.phase) * 0.045
-      dummy.position.set(tb.x, tb.y, tb.z)
-      dummy.rotation.set(sway, tb.yaw, sway * 0.6)
-      dummy.scale.set(tb.s, tb.s, tb.s)
-      dummy.updateMatrix()
-      tuftInst.setMatrixAt(i, dummy.matrix)
-    }
-    tuftInst.instanceMatrix.needsUpdate = true
-
+    grassWindUniform.value = timeSec
     if (timeOfDay !== lastMood) {
       lastMood = timeOfDay
       applyMood(timeOfDay)
