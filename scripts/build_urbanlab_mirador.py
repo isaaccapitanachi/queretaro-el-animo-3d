@@ -16,7 +16,7 @@ Inputs:
   - public/data/queretaro_aerial.jpg
 
 Output:
-  - public/data/urbanlab_mirador.json (same schema as urbanlab_zenea.json,
+  - public/data/urbanlab_mirador_v2.json (same schema as urbanlab_zenea.json,
     plus skipGenericManzanas / replacedGenericCount)
 """
 
@@ -43,7 +43,7 @@ CACHE_PKL = _mirador_cache if _mirador_cache.exists() else ROOT / "refs" / "urba
 CITY_JSON = ROOT / "public" / "data" / "queretaro.json"
 HEIGHTS_JSON = ROOT / "public" / "data" / "queretaro_heights.json"
 AERIAL_JPG = ROOT / "public" / "data" / "queretaro_aerial.jpg"
-OUT_JSON = ROOT / "public" / "data" / "urbanlab_mirador.json"
+OUT_JSON = ROOT / "public" / "data" / "urbanlab_mirador_v2.json"
 PREVIEW_PNG = ROOT / "refs" / "urbanlab" / "mirador_pilot_preview.png"
 
 # Pilot outline (game coords): the neighborhood north of the Mirador terrace,

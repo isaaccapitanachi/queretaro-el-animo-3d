@@ -75,7 +75,7 @@ async function init() {
     fetch('./data/queretaro_roof_colors.json').catch(() => null),
     fetch('./data/queretaro_canopy_trees.json').catch(() => null),
     fetch('./data/urbanlab_zenea.json').catch(() => null),
-    fetch('./data/urbanlab_mirador.json').catch(() => null),
+    fetch('./data/urbanlab_mirador_v2.json').catch(() => null),
     new THREE.TextureLoader().loadAsync('./data/queretaro_aerial.jpg').catch(() => undefined)
   ])
   if (!resp.ok) {
