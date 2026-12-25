@@ -169,12 +169,18 @@ def main() -> None:
         _rect(-108, 690, 3.5, 2.5, _rotC),        # green lattice tower
         _rect(-52, 695, 32, 18, _rotC),           # Ánfora
         _rect(-56, 636, 26, 14, _rotC + math.pi), # Porcelanite
-        _rect(-355, 806, 36, 18, _rotC),          # Hotel Mirabel main box (procedural)
-        _rect(-361, 798, 5.6, 4.2, _rotC),        # Hotel Mirabel red tower core
         _rect(-204, 707, 58, 16, _rotC),          # QroBus Alameda BRT station
     ]
     _obs_union = unary_union([p.buffer(1.5, join_style=2) for p in _obstacles])
-    existing_buildings_union = unary_union([existing_buildings_union, _obs_union])
+    # Hotel Mirabel: keep its whole lot clear (OSM footprint + procedural
+    # rects with wide buffers) so no generated facade blocks its emblematic
+    # NW front (red tower + sign) from any street-level angle.
+    _mir_union = unary_union([
+        _rect(-355, 806, 36, 18, _rotC).buffer(10.0, join_style=2),
+        _rect(-361, 798, 5.6, 4.2, _rotC).buffer(10.0, join_style=2),
+        Polygon(city["buildings"][47]["p"]).buffer(8.0, join_style=2),
+    ])
+    existing_buildings_union = unary_union([existing_buildings_union, _obs_union, _mir_union])
 
     # Exclusion unions: parks/plazas, aqueduct corridor, Mirador terrace
     park_polys = []
