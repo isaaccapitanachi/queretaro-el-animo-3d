@@ -62,6 +62,9 @@ async function init() {
   const ps1DitherToggle = document.getElementById('toggle-ps1-dither') as HTMLInputElement
   const ps1QuantizeToggle = document.getElementById('toggle-ps1-quantize') as HTMLInputElement
   const ps1SnapToggle = document.getElementById('toggle-ps1-snap') as HTMLInputElement
+  const orbitZoom = document.getElementById('orbit-zoom')!
+  const zoomInBtn = document.getElementById('btn-zoom-in') as HTMLButtonElement
+  const zoomOutBtn = document.getElementById('btn-zoom-out') as HTMLButtonElement
 
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
@@ -478,6 +481,9 @@ async function init() {
   let orbitYaw = vehicle.yaw + 0.42
   let orbitPitch = 0.48
   let orbitDist = 64
+  const ORBIT_MIN_DIST = 10
+  const ORBIT_MAX_DIST = 900
+  const clampOrbitDist = (d: number) => THREE.MathUtils.clamp(d, ORBIT_MIN_DIST, ORBIT_MAX_DIST)
   const freeCamTarget = new THREE.Vector3(vehicle.x, vehicleElev + 3.0, vehicle.z)
   let chaseLookOffset = 0
   let dragging = false
@@ -775,6 +781,7 @@ async function init() {
       orbitPitch = 0.45
       orbitDist = 55
     }
+    orbitZoom.hidden = mode !== 'orbit'
     document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.cam === mode)
     })
@@ -969,6 +976,10 @@ hudBackdrop.addEventListener('click', () => {
 
   window.addEventListener('blur', () => {
     keys.clear()
+    activePointers.clear()
+    dragging = false
+    panDragging = false
+    pinchLastDist = 0
   })
 
   // Touch driving buttons
@@ -991,15 +1002,43 @@ hudBackdrop.addEventListener('click', () => {
     btn.addEventListener('pointerleave', up)
   })
 
-  // Pointer drag for camera look / aerial orbit (right-drag pans freeCamTarget horizontally)
+  // Pointer drag for camera look / aerial orbit (right-drag pans freeCamTarget
+  // horizontally; two-finger pinch zooms in Aérea mode)
+  const activePointers = new Map<number, { x: number; y: number }>()
+  let pinchLastDist = 0
+  const pinchDistance = () => {
+    const p = Array.from(activePointers.values())
+    return p.length >= 2 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0
+  }
   canvas.addEventListener('contextmenu', (e) => e.preventDefault())
   canvas.addEventListener('pointerdown', (e) => {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (cameraMode === 'orbit' && activePointers.size === 2) {
+      pinchLastDist = pinchDistance()
+      dragging = false
+      panDragging = false
+      return
+    }
+    if (activePointers.size > 1) return
     dragging = true
     panDragging = e.button === 2
     lastPointerX = e.clientX
     lastPointerY = e.clientY
   })
   window.addEventListener('pointermove', (e) => {
+    const tracked = activePointers.get(e.pointerId)
+    if (tracked) {
+      tracked.x = e.clientX
+      tracked.y = e.clientY
+    }
+    if (cameraMode === 'orbit' && activePointers.size >= 2) {
+      const d = pinchDistance()
+      if (pinchLastDist > 0 && d > 0) {
+        orbitDist = clampOrbitDist(orbitDist * (pinchLastDist / d))
+      }
+      pinchLastDist = d
+      return
+    }
     if (!dragging) return
     const dx = e.clientX - lastPointerX
     const dy = e.clientY - lastPointerY
@@ -1022,19 +1061,76 @@ hudBackdrop.addEventListener('click', () => {
       chaseLookOffset = THREE.MathUtils.clamp(chaseLookOffset - dx * 0.006, -1.6, 1.6)
     }
   })
-  window.addEventListener('pointerup', () => {
-    dragging = false
-    panDragging = false
-  })
-  canvas.addEventListener(
+  const endPointer = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId)
+    if (activePointers.size < 2) pinchLastDist = 0
+    if (activePointers.size === 1) {
+      const rest = Array.from(activePointers.values())[0]
+      lastPointerX = rest.x
+      lastPointerY = rest.y
+      dragging = true
+      panDragging = false
+    } else if (activePointers.size === 0) {
+      dragging = false
+      panDragging = false
+    }
+  }
+  window.addEventListener('pointerup', endPointer)
+  window.addEventListener('pointercancel', endPointer)
+
+  // Aerial-camera zoom: mouse wheel / trackpad scroll / trackpad pinch.
+  // Multiplicative so every notch feels responsive at any distance; works
+  // anywhere over the scene while Aérea is active and the menu is closed.
+  window.addEventListener(
     'wheel',
     (e) => {
-      if (cameraMode === 'orbit') {
-        orbitDist = THREE.MathUtils.clamp(orbitDist + e.deltaY * 0.12, 12, 420)
-      }
+      if (cameraMode !== 'orbit') return
+      if (!hudMenu.hidden || !hudSubmenu.hidden) return
+      const target = e.target as Element | null
+      if (target && typeof target.closest === 'function' && target.closest('#hud-menu, #hud-submenu, #hud-backdrop')) return
+      e.preventDefault()
+      const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 360 : 1
+      const raw = THREE.MathUtils.clamp(e.deltaY * unit, -320, 320)
+      const factor = e.ctrlKey ? 0.0075 : 0.0022
+      orbitDist = clampOrbitDist(orbitDist * Math.exp(raw * factor))
     },
-    { passive: true }
+    { passive: false }
   )
+
+  // On-screen zoom buttons for Aérea mode (tap or press-and-hold)
+  const zoomStep = (zoomIn: boolean) => {
+    orbitDist = clampOrbitDist(orbitDist * (zoomIn ? 0.78 : 1.28))
+  }
+  const bindZoomButton = (btn: HTMLButtonElement, zoomIn: boolean) => {
+    let startTimer: number | undefined
+    let repeatTimer: number | undefined
+    const stop = () => {
+      if (startTimer !== undefined) window.clearTimeout(startTimer)
+      if (repeatTimer !== undefined) window.clearInterval(repeatTimer)
+      startTimer = undefined
+      repeatTimer = undefined
+      btn.classList.remove('active')
+    }
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      audio.unlock()
+      btn.classList.add('active')
+      zoomStep(zoomIn)
+      startTimer = window.setTimeout(() => {
+        repeatTimer = window.setInterval(() => zoomStep(zoomIn), 55)
+      }, 240)
+    })
+    btn.addEventListener('pointerup', stop)
+    btn.addEventListener('pointerleave', stop)
+    btn.addEventListener('pointercancel', stop)
+    btn.addEventListener('click', (e) => {
+      if (e.detail === 0) zoomStep(zoomIn) // keyboard activation (Enter/Space)
+      btn.blur()
+    })
+  }
+  bindZoomButton(zoomInBtn, true)
+  bindZoomButton(zoomOutBtn, false)
 
   ps1DitherToggle.checked = true
   ps1QuantizeToggle.checked = true
@@ -1107,11 +1203,13 @@ hudBackdrop.addEventListener('click', () => {
     const panFwdInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
     const panSideInput = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
     const boostInput = keys.has('ShiftLeft') || keys.has('ShiftRight')
-    const zoomInput = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0)
+    const zoomInInput = keys.has('KeyE') || keys.has('Equal') || keys.has('NumpadAdd')
+    const zoomOutInput = keys.has('KeyQ') || keys.has('Minus') || keys.has('NumpadSubtract')
 
     if (inFreeAerial) {
-      if (zoomInput !== 0) {
-        orbitDist = THREE.MathUtils.clamp(orbitDist + zoomInput * Math.max(45, orbitDist * 1.1) * dt, 12, 420)
+      if (zoomInInput || zoomOutInput) {
+        const zoomDir = (zoomOutInput ? 1 : 0) - (zoomInInput ? 1 : 0)
+        orbitDist = clampOrbitDist(orbitDist * Math.exp(zoomDir * 1.7 * dt))
       }
       if (panFwdInput !== 0 || panSideInput !== 0) {
         const panSpeed = Math.max(38, orbitDist * 1.25) * (boostInput ? 2.4 : 1.0)

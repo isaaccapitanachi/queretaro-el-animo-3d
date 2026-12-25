@@ -79,6 +79,12 @@
         </button>
       </div>
 
+      <!-- Aerial-camera zoom controls (visible only while in Aérea / orbit mode) -->
+      <div id="orbit-zoom" class="orbit-zoom" role="group" aria-label="Zoom de cámara aérea" hidden>
+        <button type="button" id="btn-zoom-in" class="icon-btn orbit-zoom-btn" title="Acercar cámara aérea (Scroll / Q / +)" aria-label="Acercar cámara aérea">+</button>
+        <button type="button" id="btn-zoom-out" class="icon-btn orbit-zoom-btn" title="Alejar cámara aérea (Scroll / E / −)" aria-label="Alejar cámara aérea">−</button>
+      </div>
+
       <!-- Dark blurred backdrop shown while the menu / a popup is open -->
       <div id="hud-backdrop" aria-hidden="true" hidden></div>
 
@@ -219,7 +225,7 @@
           <li><span>Cambiar cámara</span><span><kbd>C</kbd></span></li>
           <li><span>Alternar estilo PS1 / HD</span><span><kbd>P</kbd></span></li>
           <li><span>Girar cámara / Zoom aéreo</span><span><kbd>Arrastrar</kbd> / <kbd>Scroll</kbd></span></li>
-          <li><span>En Aérea (vuelo libre)</span><span><kbd>WASD</kbd> volar · <kbd>Arrastrar</kbd> rotar · <kbd>Clic der.</kbd> mover · <kbd>Q</kbd>/<kbd>E</kbd> zoom</span></li>
+          <li><span>En Aérea (vuelo libre)</span><span><kbd>WASD</kbd> volar · <kbd>Arrastrar</kbd> rotar · <kbd>Clic der.</kbd> mover · <kbd>Scroll</kbd>/<kbd>Pellizcar</kbd>/<kbd>Q</kbd><kbd>E</kbd>/<kbd>+</kbd><kbd>−</kbd> zoom</span></li>
           <li><span>Volver a Los Arcos</span><span><kbd>R</kbd></span></li>
         </ul>
         <label class="controls-toggle">
