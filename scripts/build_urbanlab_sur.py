@@ -16,7 +16,7 @@ and the generated footprints are clipped around them. Generic OSM boxes
 Any pilot building is also clipped against the existing pilots' buildings.
 
 Inputs:
-  - refs/urbanlab/cache_centro_sur.pkl (complete-zone DXF extraction, local)
+  - refs/urbanlab/cache_centro_sur_amp.pkl (complete-zone DXF extraction, local)
   - refs/urbanlab/transform.json        (rigid fit against OSM roads)
   - public/data/queretaro.json
   - public/data/queretaro_heights.json
@@ -43,7 +43,7 @@ from shapely.strtree import STRtree
 from build_urbanlab_zenea import denue_host_indices, load_transform, sample_aerial_hex
 
 ROOT = Path(__file__).resolve().parent.parent
-_cache_sur = ROOT / "refs" / "urbanlab" / "cache_centro_sur.pkl"
+_cache_sur = ROOT / "refs" / "urbanlab" / "cache_centro_sur_amp.pkl"
 CACHE_PKL = _cache_sur if _cache_sur.exists() else ROOT / "refs" / "urbanlab" / "cache_centro.pkl"
 CITY_JSON = ROOT / "public" / "data" / "queretaro.json"
 ZENEA_JSON = ROOT / "public" / "data" / "urbanlab_zenea.json"
@@ -57,17 +57,26 @@ PREVIEW_PNG = ROOT / "refs" / "urbanlab" / "centro_sur_preview.png"
 
 # Zone outline in game coordinates, following the boundary streets from the
 # user's screenshot: Av. Ignacio Zaragoza -> Calz. de los Arcos -> Av. Plateros
-# -> Av. Monasterio/Calle Costa Rica -> Av. Constituyentes -> Av. Corregidora.
+# -> Calle Fray Pedro de Córdoba / Calle Fray Luis de León -> southern local
+# streets -> Felipe Sevillas -> Av. Luis Vega Monrroy (Agustín Lara/Alfonso
+# García Robles in OSM) -> Av. Luis Pasteur Sur -> Av. Constituyentes ->
+# Av. Corregidora. The Distrito Alameda GLB area (Gómez Morín etc.) stays west
+# of Luis Pasteur Sur, outside the zone.
 OUTLINE = [
     (-508, 460), (-364, 390), (-282, 359), (-198, 327), (-105, 290),
     (37, 238), (124, 207), (234, 178), (332, 171), (397, 165), (530, 154),
     (620, 120),
     (729, 60), (872, -51),
-    (955, 64), (1005, 117), (1022, 131),
-    (976, 185), (959, 254), (948, 322), (976, 463), (1000, 581), (1002, 646),
-    (994, 672), (918, 663), (857, 676), (731, 698), (617, 719), (562, 728),
-    (417, 757), (296, 711), (111, 663), (-29, 663), (-182, 686), (-256, 738),
-    (-402, 794),
+    (955, 64), (1005, 117), (1068, 166), (1185, 222), (1306, 258),
+    (1476, 363), (1563, 549),
+    (1552, 625), (1568, 710), (1568, 790),
+    (1456, 816),
+    (1459, 883), (1476, 960), (1506, 1096),
+    (900, 1060), (400, 1035), (157, 1019),
+    (153, 979), (144, 917), (128, 825),
+    (69, 823), (-25, 820),
+    (-45, 766), (-83, 689), (-85, 660),
+    (-182, 686), (-256, 738), (-402, 794),
     (-441, 657), (-458, 611), (-470, 576), (-505, 468),
 ]
 MIRADOR_PT = (503.0, -5.0)
@@ -512,7 +521,7 @@ def main() -> None:
     # Diagnostic preview image
     from PIL import ImageDraw
 
-    X0, X1, Z0, Z1 = -650, 1150, -200, 900
+    X0, X1, Z0, Z1 = -650, 1750, -200, 1150
     S = 1300
 
     def pt(gx, gz):
