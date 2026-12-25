@@ -793,7 +793,7 @@ function buildArcosCorridorProps(
   addStore(115, 18.2, 0, 20, 6.4, 8.0, 0xf8f9fa, dentalTex)           // Dental Acueducto
   addStore(168, 18.2, 0, 22, 6.2, 8.0, 0xf5f4f2, farmAhorroTex)       // Farmacias del Ahorro
   addStore(255, 18.0, 0, 20, 5.8, 8.0, 0x9b4634, xochitlTex, { umbrellas: true })
-  addStore(318, 18.4, 0, 22, 6.0, 8.0, 0xede8e0, podadorasTex)        // Podadoras · Motobombas
+  addStore(296, 18.4, 0, 22, 6.0, 8.0, 0xede8e0, podadorasTex)        // Podadoras · Motobombas (moved from 318: it sat across the Plateros mouth)
   addStore(382, 18.4, 0, 22, 7.2, 8.5, 0x1d1f22, nortenoTex)          // Norteño Grill
   addStore(442, 18.5, 0, 22, 6.6, 8.0, 0xe8e2d8, studio36Tex)         // Studio 36 + Mural
   addStore(510, 18.4, 0, 22, 6.6, 9.0, 0x3b3d3e, unicaTex, { pergola: true }) // La Única
@@ -803,7 +803,7 @@ function buildArcosCorridorProps(
   addStore(971, 18.5, 0, 18, 6.2, 7.6, 0xc4a978, bufaloTex)           // Búfalo · Notaría 34 (just east of the crossing)
   addStore(995, 18.5, 0, 24, 5.6, 8.0, 0xf2f0ec, cocaTex)             // Coca-Cola strip (east of crossing)
   addStore(1040, 18.2, 0, 20, 6.6, 8.0, 0xedeae4, rentaTex)           // Renta 442 168 3036
-  addStore(1110, 18.5, 0, 28, 7.0, 9.0, 0xe6d6c3)
+  addStore(1090, 18.5, 0, 28, 7.0, 9.0, 0xe6d6c3)                        // (moved from 1110: it sat across Calle de la Asunción)
 
   // NW SIDE (-18.6m) — dense continuous row wrapping EVERY landmark & electoral wall!
   addStore(185, -18.5, Math.PI, 20, 6.8, 8.5, 0x2a69b0)
