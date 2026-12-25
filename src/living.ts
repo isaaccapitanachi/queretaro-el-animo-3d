@@ -1253,7 +1253,7 @@ function buildAlamedaPerimeterAndGomezMorin(
   // Hotel Impala ("HI" iconic tower at Corregidora × Zaragoza, sheet_08!)
   makeNamedTower(-534, 480, rotC + Math.PI / 2, 18, 22, 16, 0xd8dfe6, 'HI · IMPALA', '#1e4ea8', '#ffffff')
   // Paletería La Michoacana & Panadería Lecaroz near Alameda Corregidora/Constituyentes
-  makeNamedTower(-494, 525, rotC + Math.PI / 2, 14, 6.2, 10, 0xf28db2, 'LA MICHOACANA', '#e91e63', '#ffffff')
+  makeNamedTower(-516, 522, rotC + Math.PI / 2, 14, 6.2, 10, 0xf28db2, 'LA MICHOACANA', '#e91e63', '#ffffff')
   makeNamedTower(-324, 790, rotC, 26, 7.2, 10, 0x5c6066, 'ETERNUM FUNERARIA', '#24272b', '#d4d8de')
 
   // --- 5. AV. CONSTITUYENTES × AV. LUIS PASTEUR: GREEN LATTICE TOWER STRICTLY ON THE SIDEWALK CORNER (NOT IN THE STREET!) ---

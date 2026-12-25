@@ -754,6 +754,12 @@ function buildBuildingsMeshes(
       if (Math.hypot(cx - -204.1, cz - 706.6) < 28) continue
       if (Math.hypot(cx - data.landmarks.el_tanque[0], cz - data.landmarks.el_tanque[1]) < 34) continue
       if (Math.hypot(cx - -355.0, cz - 806.1) < 26) continue
+      // Procedural named towers in living.ts replace their OSM host boxes
+      // (same double-render pattern as Hotel Mirabel above):
+      if (Math.hypot(cx - -534.0, cz - 480.0) < 26) continue // HI Impala -> b[53]
+      if (Math.hypot(cx - -476.0, cz - 605.0) < 26) continue // Real Alameda -> b[55]
+      if (Math.hypot(cx - -56.0, cz - 636.0) < 26) continue // Porcelanite -> b[79]
+      if (Math.hypot(cx - -516.0, cz - 522.0) < 18) continue // La Michoacana -> b[50]
       // Exclude raw duplicate OSM boxes inside Distrito Alameda superblock (replaced by real Blender GLBs + annex)
       {
         const daCos = Math.cos(0.362)

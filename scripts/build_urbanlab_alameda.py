@@ -164,7 +164,7 @@ def main() -> None:
         _rect(-245, 700, 27, 6, _rotC),           # Alameda facade GLB portal
         _rect(-476, 605, 22, 16, _rotC + math.pi / 2),   # Hotel Real Alameda
         _rect(-534, 480, 18, 16, _rotC + math.pi / 2),   # Hotel Impala
-        _rect(-494, 525, 14, 10, _rotC + math.pi / 2),   # La Michoacana
+        _rect(-516, 522, 14, 10, _rotC + math.pi / 2),   # La Michoacana (on b[50] lot)
         _rect(-324, 790, 26, 10, _rotC),          # Eternum Funeraria
         _rect(-108, 690, 3.5, 2.5, _rotC),        # green lattice tower
         _rect(-52, 695, 32, 18, _rotC),           # Ánfora
