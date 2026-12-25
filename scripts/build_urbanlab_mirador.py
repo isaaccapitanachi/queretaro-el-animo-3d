@@ -43,8 +43,17 @@ AERIAL_JPG = ROOT / "public" / "data" / "queretaro_aerial.jpg"
 OUT_JSON = ROOT / "public" / "data" / "urbanlab_mirador.json"
 PREVIEW_PNG = ROOT / "refs" / "urbanlab" / "mirador_pilot_preview.png"
 
-# Pilot rectangle (game coords): dense blocks around the Mirador terrace.
-RECT = (300.0, 650.0, -140.0, 230.0)
+# Pilot outline (game coords): the neighborhood north of the Mirador terrace,
+# bounded by Av. Universidad (N), Blvd. Bernardo Quintana (E), Calz. de los
+# Arcos + Independencia (S) and Av. Circunvalación/Mariano Arista (W).
+OUTLINE = [
+    (415, -835), (600, -825), (750, -810), (880, -795), (950, -760),
+    (1030, -660), (1120, -560), (1210, -470), (1300, -415), (1249, -360),
+    (1196, -295), (1112, -250), (1037, -195), (928, -85), (830, -25),
+    (760, 30), (711, 55), (640, 10), (600, -35), (505, -120),
+    (460, -175), (445, -235), (430, -295), (415, -355), (405, -425),
+    (400, -525), (400, -655), (405, -785),
+]
 MIRADOR_PT = (503.0, -5.0)
 
 
@@ -73,7 +82,9 @@ def main() -> None:
     aerial_arr = np.array(Image.open(AERIAL_JPG).convert("RGB"))
     to_game, tr_meta = load_transform()
 
-    x0, x1, z0, z1 = RECT
+    zone_poly = Polygon(OUTLINE)
+    zx0, zz0, zx1, zz1 = zone_poly.bounds[0], zone_poly.bounds[1], zone_poly.bounds[2], zone_poly.bounds[3]
+    x0, x1, z0, z1 = zx0 - 250, zx1 + 250, zz0 - 250, zz1 + 250
 
     # Exclusion unions: parks/plazas, aqueduct corridor, Mirador terrace
     park_polys = []
@@ -112,13 +123,16 @@ def main() -> None:
         inter = pred.intersection(extra_exclusions)
         return inter.area > 0.25 * pred.area
 
+    # Selection area = outlined polygon ∪ the first Mirador rectangle pilot
+    rect_old = (300.0, 650.0, -140.0, 230.0)
     cand_preds: list[Polygon] = []
     for p in preds_all:
         ct = p.centroid
-        if x0 <= ct.x <= x1 and z0 <= ct.y <= z1 and not excluded(p):
+        in_old_rect = rect_old[0] <= ct.x <= rect_old[1] and rect_old[2] <= ct.y <= rect_old[3]
+        if (zone_poly.contains(ct) or in_old_rect) and not excluded(p):
             cand_preds.append(p)
     cand_union = unary_union(cand_preds)
-    print(f"Candidate predios in rect: {len(cand_preds)}")
+    print(f"Candidate predios in outline: {len(cand_preds)}")
 
     # Keep dynamic: special/named OSM buildings intersecting candidate lots
     # (churches, chapels, 'roof'/'tipo' shapes, anything named) stay untouched.
@@ -294,7 +308,7 @@ def main() -> None:
     payload = {
         "source": "UrbanLab Qro (Centro_Historico.dxf, Catastro 2016) + DLR WSF3D heights + Esri aerial roof colors",
         "zone": "mirador_arcos_pilot",
-        "note": "Piloto de geometría fina en cuadras alrededor del Mirador de los Arcos (Loma de Sangremal): predios Catastro 2016 en caja x[300..650] z[-140..230], excluye parques/acueducto/terraza y conserva edificios OSM especiales/nombrados.",
+        "note": "Piloto de geometría fina alrededor del Mirador de los Arcos: predios Catastro 2016 en el polígono norte delineado (Av. Universidad/BQ/Calz. de los Arcos/Circunvalación) ∪ rectángulo inicial del mirador, excluye parques/acueducto/terraza y conserva edificios OSM especiales/nombrados.",
         "transform": tr_meta,
         "keepOsmIndices": keep_indices,
         "replacedHistCount": replaced_hist,
@@ -316,7 +330,7 @@ def main() -> None:
     # Diagnostic preview image
     from PIL import ImageDraw
 
-    X0, X1, Z0, Z1 = 240, 720, -200, 290
+    X0, X1, Z0, Z1 = 240, 1360, -880, 290
     S = 1000
 
     def pt(gx, gz):
@@ -333,6 +347,7 @@ def main() -> None:
         pts = [pt(p[0], p[1]) for p in pk["p"]]
         if len(pts) >= 3 and any(0 <= a <= S and 0 <= b <= S for a, b in pts):
             draw.polygon(pts, fill=(170, 216, 150, 180), outline=(92, 150, 72, 255))
+    draw.polygon([pt(x, z) for x, z in OUTLINE], outline=(255, 0, 180, 255))
     for b in buildings_out:
         hx = b["r"].lstrip("#")
         rgb = (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))
