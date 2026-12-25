@@ -9,6 +9,11 @@ import { createLivingWorld } from './living'
 import { buildDenueStorefronts, type DenueWorld } from './denueStorefronts'
 import { buildQrobusStops, type QrobusStopsWorld } from './qrobusStops'
 import { buildStreetLife } from './streetLife'
+import {
+  buildUniversidadSlice,
+  type UniversidadSliceData,
+  type UniversidadSliceWorld
+} from './universidadSlice'
 import { createTerrainSampler, type BuildingHeightsData, type DemData } from './terrain'
 import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
@@ -20,6 +25,11 @@ import {
   PS1_POST_VERTEX_SHADER,
   ps1SnapUniforms
 } from './ps1Polish'
+import {
+  loadPbrMaterialLibrary,
+  setDualTextureMaxAnisotropy,
+  setDualTexturesStyle
+} from './pbrTextures'
 
 const SHOUT_PHRASES = [
   '¡ÁNIMO!',
@@ -70,7 +80,7 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, urbanlabAlamedaResp, urbanlabNororienteResp, groundTex] = await Promise.all([
+  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, urbanlabAlamedaResp, urbanlabNororienteResp, universidadSliceResp, groundTex, pbrLib] = await Promise.all([
     fetch('./data/queretaro.json'),
     fetch('./data/denue_queretaro.json').catch(() => null),
     fetch('./data/qrobus_stops.json').catch(() => null),
@@ -85,7 +95,9 @@ async function init() {
     fetch('./data/urbanlab_centro_sur.json').catch(() => null),
     fetch('./data/urbanlab_alameda_sur.json').catch(() => null),
     fetch('./data/urbanlab_nororiente.json').catch(() => null),
-    new THREE.TextureLoader().loadAsync('./data/queretaro_aerial.jpg').catch(() => undefined)
+    fetch('./data/universidad_slice.json').catch(() => null),
+    new THREE.TextureLoader().loadAsync('./data/queretaro_aerial.jpg').catch(() => undefined),
+    loadPbrMaterialLibrary().catch(() => null)
   ])
   if (!resp.ok) {
     loaderStatus.textContent = 'Error cargando datos de Querétaro.'
@@ -113,12 +125,15 @@ async function init() {
     urbanlabAlamedaResp && urbanlabAlamedaResp.ok ? ((await urbanlabAlamedaResp.json()) as UrbanLabPilotData) : null
   const urbanlabNororienteData =
     urbanlabNororienteResp && urbanlabNororienteResp.ok ? ((await urbanlabNororienteResp.json()) as UrbanLabPilotData) : null
+  const universidadSliceData =
+    universidadSliceResp && universidadSliceResp.ok ? ((await universidadSliceResp.json()) as UniversidadSliceData) : null
   const aerialOpts: AerialCityOptions = {
     groundTex,
     roofColors: roofsData?.colors,
     canopyTrees: canopyData?.trees,
     urbanlabZenea: urbanlabZeneaData ?? undefined,
-    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData, urbanlabAlamedaData, urbanlabNororienteData].filter((p): p is UrbanLabPilotData => p !== null)
+    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData, urbanlabAlamedaData, urbanlabNororienteData].filter((p): p is UrbanLabPilotData => p !== null),
+    universidadSlice: universidadSliceData ?? undefined
   }
 
   const terrain = createTerrainSampler(demData)
@@ -142,6 +157,8 @@ async function init() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.08
+  setDualTextureMaxAnisotropy(renderer.capabilities.getMaxAnisotropy())
+  if (pbrLib) pbrLib.maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
 
   // Low-res PS1 offscreen render target (no antialiasing, NearestFilter upscale)
   // while keeping the HTML/CSS HUD completely sharp on top.
@@ -190,6 +207,7 @@ async function init() {
     document.querySelectorAll<HTMLButtonElement>('[data-render]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.render === style)
     })
+    setDualTexturesStyle(style)
     syncPs1Snap()
   }
   applyRenderStyle('hd')
@@ -197,6 +215,91 @@ async function init() {
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#b6d6ec')
   scene.fog = new THREE.FogExp2('#d8d2c7', 0.00072)
+
+  // Lightweight dynamic IBL baked via PMREMGenerator from a mini sky-hemisphere dome
+  // (zero HDRI download; re-baked only when lighting mode switches day/sunset/night).
+  const pmremGenerator = new THREE.PMREMGenerator(renderer)
+  const iblScene = new THREE.Scene()
+  const iblSkyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      topColor: { value: new THREE.Color('#1c5eb8') },
+      midColor: { value: new THREE.Color('#6aa6df') },
+      horizonColor: { value: new THREE.Color('#dce9f5') },
+      groundColor: { value: new THREE.Color('#5a4e42') },
+      sunDir: { value: new THREE.Vector3(0.55, 0.65, 0.52).normalize() },
+      sunColor: { value: new THREE.Color('#fff2d6') },
+      sunIntensity: { value: 2.0 }
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 midColor;
+      uniform vec3 horizonColor;
+      uniform vec3 groundColor;
+      uniform vec3 sunDir;
+      uniform vec3 sunColor;
+      uniform float sunIntensity;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        vec3 col;
+        if (d.y >= 0.0) {
+          vec3 low = mix(horizonColor, midColor, smoothstep(0.0, 0.35, d.y));
+          col = mix(low, topColor, smoothstep(0.28, 0.9, d.y));
+        } else {
+          col = mix(horizonColor * 0.55, groundColor, smoothstep(0.0, -0.45, d.y));
+        }
+        float sd = max(dot(d, normalize(sunDir)), 0.0);
+        col += sunColor * pow(sd, 64.0) * sunIntensity;
+        col += sunColor * pow(sd, 8.0) * sunIntensity * 0.14;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  })
+  iblScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 24, 16), iblSkyMat))
+  let envRT: THREE.WebGLRenderTarget | null = null
+  const bakeEnvironmentIBL = (mode: TimeOfDay) => {
+    if (mode === 'day') {
+      iblSkyMat.uniforms.topColor.value.set('#2b6cb8')
+      iblSkyMat.uniforms.midColor.value.set('#73ade0')
+      iblSkyMat.uniforms.horizonColor.value.set('#d9e6f0')
+      iblSkyMat.uniforms.groundColor.value.set('#4f4438')
+      iblSkyMat.uniforms.sunDir.value.set(110, 128, 125).normalize()
+      iblSkyMat.uniforms.sunColor.value.set('#fff1d4')
+      iblSkyMat.uniforms.sunIntensity.value = 1.9
+      scene.environmentIntensity = 0.55
+    } else if (mode === 'sunset') {
+      iblSkyMat.uniforms.topColor.value.set('#261f52')
+      iblSkyMat.uniforms.midColor.value.set('#8c4976')
+      iblSkyMat.uniforms.horizonColor.value.set('#ff9957')
+      iblSkyMat.uniforms.groundColor.value.set('#382422')
+      iblSkyMat.uniforms.sunDir.value.set(-185, 28, 72).normalize()
+      iblSkyMat.uniforms.sunColor.value.set('#ff9d52')
+      iblSkyMat.uniforms.sunIntensity.value = 1.85
+      scene.environmentIntensity = 0.45
+    } else {
+      iblSkyMat.uniforms.topColor.value.set('#0e0f26')
+      iblSkyMat.uniforms.midColor.value.set('#28204c')
+      iblSkyMat.uniforms.horizonColor.value.set('#593b5e')
+      iblSkyMat.uniforms.groundColor.value.set('#201724')
+      iblSkyMat.uniforms.sunDir.value.set(0.52, 0.38, -0.76).normalize()
+      iblSkyMat.uniforms.sunColor.value.set('#c9d1ff')
+      iblSkyMat.uniforms.sunIntensity.value = 0.75
+      scene.environmentIntensity = 0.38
+    }
+    const nextEnv = pmremGenerator.fromScene(iblScene, 0.04)
+    scene.environment = nextEnv.texture
+    if (envRT) envRT.dispose()
+    envRT = nextEnv
+  }
 
   const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.35, 5600)
 
@@ -352,6 +455,13 @@ async function init() {
   const streetLife = buildStreetLife(cityData, terrain.sampleY)
   scene.add(streetLife.group)
 
+  // Etapa 8 Vertical Slice: Av. Universidad × Ezequiel Montes (HD-first PBR -> PS1 derived)
+  const universidadWorld: UniversidadSliceWorld | null =
+    universidadSliceData && pbrLib
+      ? buildUniversidadSlice(universidadSliceData, terrain.sampleY, pbrLib)
+      : null
+  if (universidadWorld) scene.add(universidadWorld.group)
+
   // Selectable Player Vehicles: El Ánimo's Yellow Pickup + 2013 Nissan March (Gris Claro) + QroBus!
   const vehicles: Record<VehicleId, PlayerVehicle> = {
     animo: createAnimoTruck(),
@@ -373,6 +483,7 @@ async function init() {
   if (denueWorld) applyPs1VertexSnap(denueWorld.group)
   if (qrobusStopsWorld) applyPs1VertexSnap(qrobusStopsWorld.group)
   applyPs1VertexSnap(streetLife.group)
+  if (universidadWorld) applyPs1VertexSnap(universidadWorld.group)
   applyPs1VertexSnap(vehicles.animo.root)
   applyPs1VertexSnap(vehicles.march.root)
   applyPs1VertexSnap(vehicles.qrobus.root)
@@ -462,6 +573,13 @@ async function init() {
       x: -61.1,
       z: -620.0,
       yaw: yawTo(-71.0, 7.2)
+    },
+    universidad: {
+      id: 'universidad',
+      label: 'Av. Universidad · Río Querétaro',
+      x: -1482.0,
+      z: -445.33,
+      yaw: -1.0101 // South carriageway looking ENE across green cycleway, yellow planter, willows, river & Melchor Ocampo bridge
     }
   }
 
@@ -657,6 +775,8 @@ async function init() {
     }
     if (denueWorld) denueWorld.setTimeOfDay(mode)
     streetLife.update(0, 0, mode)
+    if (universidadWorld) universidadWorld.update(0, mode)
+    bakeEnvironmentIBL(mode)
   }
 
   // Camera tracking vectors (initialized early so teleportTo can snap cleanly)
@@ -1523,6 +1643,13 @@ hudBackdrop.addEventListener('click', () => {
   locationLabel.textContent = city.getStreetAt(vehicle.x, vehicle.z)
   snapCameraToVehicle()
 
+  if (universidadWorld) {
+    loaderStatus.textContent = 'Cargando río, ciclovía y árboles de Av. Universidad...'
+    await universidadWorld.ready.catch(() => {})
+    applyPs1VertexSnap(universidadWorld.group)
+    universidadWorld.update(0, timeOfDay)
+  }
+
   // Hide loader smoothly
   loaderFill.style.width = '100%'
   loaderStatus.textContent = '¡Listo! Usa WASD o flechas para recorrer Querétaro · Espacio para ¡ÁNIMO!'
@@ -1696,6 +1823,7 @@ hudBackdrop.addEventListener('click', () => {
     // Update living city (AI traffic, walking pedestrians, soaring birds), street life & drifting sky clouds
     living.update(dt, timeSec, vehicle.x, vehicle.z, timeOfDay)
     streetLife.update(dt, timeSec, timeOfDay)
+    if (universidadWorld) universidadWorld.update(timeSec, timeOfDay)
     skyMat.uniforms.uTime.value = timeSec
 
     audio.updateEngine(Math.abs(vehicle.speed), accelInput !== 0, activeVehicleId, timeOfDay, dt)

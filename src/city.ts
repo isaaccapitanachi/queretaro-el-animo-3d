@@ -19,6 +19,7 @@ import {
   getPs1StuccoTexture
 } from './ps1Textures'
 import { loadPs1Glb } from './glbLoader'
+import { createUniversidadSliceHelpers, type UniversidadSliceData } from './universidadSlice'
 
 export type ColliderShape =
   | {
@@ -46,6 +47,7 @@ export interface AerialCityOptions {
   canopyTrees?: Vec2[]
   urbanlabZenea?: UrbanLabPilotData
   urbanlabPilots?: UrbanLabPilotData[]
+  universidadSlice?: UniversidadSliceData
 }
 
 export interface CityWorld {
@@ -2376,7 +2378,8 @@ function buildHistoricLandmarks(
 function buildTreesAndLamps(
   data: CityData,
   sampleY: (x: number, z: number) => number,
-  canopyTrees?: Vec2[]
+  canopyTrees?: Vec2[],
+  skipLegacyTree?: (x: number, z: number) => boolean
 ): { group: THREE.Group; lampGlowMat: THREE.MeshStandardMaterial } {
   const group = new THREE.Group()
   const alamedaBaseY = sampleY(ALAMEDA_FRAME.cx, ALAMEDA_FRAME.cz)
@@ -2520,7 +2523,7 @@ function buildTreesAndLamps(
     }
   }
 
-  const safeTrees = treePoints.filter((t) => isClearOfRoads(t.x, t.z))
+  const safeTrees = treePoints.filter((t) => isClearOfRoads(t.x, t.z) && !(skipLegacyTree?.(t.x, t.z)))
 
   // Authentic organic Querétaro tree silhouettes (broad irregular spreading Laureles/Ficus — NO lollipop spheres!)
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.32, 3.6, 7)
@@ -2774,8 +2777,8 @@ function buildDistantHorizon(sampleY: (x: number, z: number) => number): THREE.G
     const rad = 1480 + Math.pow(r2, 0.85) * 1450
     const x = Math.cos(ang) * rad
     const z = Math.sin(ang) * rad
-    // Stay strictly outside the playable built city box
-    if (x > -1420 && x < 1680 && z > -860 && z < 1020) continue
+    // Stay strictly outside the playable built city box (incl. Av. Universidad slice at x = -1538)
+    if (x > -1640 && x < 1760 && z > -980 && z < 1120) continue
     const w = 18 + r3 * 36
     const d = 14 + r4 * 30
     const tier = r2 < 0.72 ? 1 + Math.floor(r3 * 2) : 2 + Math.floor(r4 * 3)
@@ -2870,7 +2873,11 @@ export function buildCity(
   // Base terrain mesh with the sunken BQ crossing corridor cut out & real DEM relief.
   // When Esri World Imagery is provided, map exact world-space UVs onto the DEM interior
   // (X: -1600..1920, Z: -1000..1120) and keep the outer skirt in matching warm earth tone.
+  const sliceHelpers = aerialOpts?.universidadSlice
+    ? createUniversidadSliceHelpers(aerialOpts.universidadSlice)
+    : null
   const fullGroundGeo = createGroundGeometryWithBQHole(sampleY)
+  sliceHelpers?.cutoutGroundGeometry(fullGroundGeo, sampleY, 0.22)
   const fallbackGroundTex = createGroundTexture()
   if (aerialOpts?.groundTex) {
     const aerialTex = aerialOpts.groundTex
@@ -2984,7 +2991,12 @@ export function buildCity(
 
   group.add(buildHistoricLandmarks(data, canteraTex, colliders, sampleY))
 
-  const foliage = buildTreesAndLamps(data, sampleY, aerialOpts?.canopyTrees)
+  const foliage = buildTreesAndLamps(
+    data,
+    sampleY,
+    aerialOpts?.canopyTrees,
+    sliceHelpers?.shouldSkipLegacyTree
+  )
   group.add(foliage.group)
   alameda.bindLampMat(foliage.lampGlowMat)
   group.add(buildDistantHorizon(sampleY))
