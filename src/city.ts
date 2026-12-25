@@ -3204,16 +3204,16 @@ export function buildCity(
       }
     }
 
-    // Tighter constructed playable perimeter (keeps players inside the richly built Centro, Alameda/Gómez Morín, El Tanque & Los Arcos!)
+    // Constructed playable perimeter, expanded to cover every UrbanLab pilot
+    // (union of generated footprints: x [-1499, 1559], z [-874, 1105]) plus ~40 m
+    // so the surrounding streets stay drivable. The previous wall
+    // (x [-1240, 1500], z [-650, 845], with a diagonal SE cut past Gómez Morín)
+    // blocked driving inside the Centro Sur / Alameda Sur build at Av.
+    // Constituyentes even though buildings continued beyond it.
     const preX = rx
     const preZ = rz
-    rx = Math.max(-1240, Math.min(1500, rx))
-    rz = Math.max(-650, Math.min(845, rz))
-    // Keep out of the empty flat SE corner beyond Gómez Morín & south of Calzada de los Arcos
-    if (rx > 480 && rz > 240) {
-      if (rx - 480 < rz - 240) rx = 480
-      else rz = 240
-    }
+    rx = Math.max(-1540, Math.min(1600, rx))
+    rz = Math.max(-920, Math.min(1150, rz))
     const hitBoundary = rx !== preX || rz !== preZ
 
     return { x: rx, z: rz, hit, hitBoundary }

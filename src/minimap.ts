@@ -9,10 +9,11 @@ export class CityMinimap {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
   private baseCanvas: HTMLCanvasElement
-  private minX = -1260
-  private maxX = 1520
-  private minZ = -670
-  private maxZ = 860
+  // Matches the drivable perimeter in city.ts (all UrbanLab pilots + margin)
+  private minX = -1540
+  private maxX = 1600
+  private minZ = -920
+  private maxZ = 1150
 
   // Base map is rendered at 4× the display resolution so the zoomed, player-centred
   // viewport samples it at ~1:1 instead of magnifying a low-resolution raster.
