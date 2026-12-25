@@ -33,7 +33,7 @@ from shapely.geometry import MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from build_urbanlab_zenea import load_transform, sample_aerial_hex
+from build_urbanlab_zenea import denue_host_indices, load_transform, sample_aerial_hex
 
 ROOT = Path(__file__).resolve().parent.parent
 # Prefer the complete-zone DXF extraction (cache_centro.pkl loses most
@@ -152,12 +152,15 @@ def main() -> None:
     sel_union = unary_union([cand_union, cons_union])
     print(f"Constructions in selection area: {len(c_polys)}")
 
-    # Keep dynamic: special/named OSM buildings intersecting generated lots
-    # (churches, chapels, 'roof'/'tipo' shapes, anything named) stay untouched.
+    # Keep dynamic (never-overlap rule): special/named OSM buildings and
+    # DENUE storefront hosts intersecting generated lots stay untouched;
+    # generated footprints are clipped around them below.
+    denue_hosts = denue_host_indices(city)
     keep_indices: list[int] = []
     keep_polys = []
     for i, b in enumerate(city["buildings"]):
-        if b["t"] in ("hist", "") and not b.get("n"):
+        is_special = b["t"] not in ("hist", "") or bool(b.get("n"))
+        if not is_special and i not in denue_hosts:
             continue
         bp = Polygon(b["p"])
         if not bp.is_valid:
@@ -182,6 +185,37 @@ def main() -> None:
         if g.geom_type == "Polygon" and g.area > 50:
             skip_geoms.append(g.simplify(0.5, preserve_topology=True))
     print(f"Skip components: {len(skip_geoms)}")
+
+    # Never-overlap safety: any generic OSM box intersecting the generated
+    # area must be fully suppressed (its centroid inside a skip ring),
+    # otherwise a slice of it would show through the new footprint.
+    keep_set = set(keep_indices)
+    extra_added = 0
+    for i, b in enumerate(city["buildings"]):
+        if i in keep_set:
+            continue
+        is_generic = b["t"] == "hist" or (b["t"] == "" and not b.get("n"))
+        if not is_generic:
+            continue
+        bp = Polygon(b["p"])
+        if not bp.is_valid:
+            bp = bp.buffer(0)
+        if bp.geom_type != "Polygon" or not bp.intersects(sel_union):
+            continue
+        cx = sum(p[0] for p in b["p"]) / len(b["p"])
+        cz = sum(p[1] for p in b["p"]) / len(b["p"])
+        if any(g.contains(Point(cx, cz)) for g in skip_geoms):
+            continue
+        # No road/extra subtraction here: a notch could exclude the building's
+        # own centroid from the ring and leak a sliver overlap in the engine.
+        extra = bp.buffer(1.5, join_style=2).difference(keep_union)
+        egeoms = list(extra.geoms) if extra.geom_type == "MultiPolygon" else [extra]
+        for g in egeoms:
+            if g.geom_type == "Polygon" and g.area > 20:
+                skip_geoms.append(g.simplify(0.5, preserve_topology=True))
+                extra_added += 1
+    if extra_added:
+        print(f"Extra skip geoms for intersecting generics: {extra_added}")
 
     def component_of(pt: Point) -> int:
         for ci, g in enumerate(skip_geoms):

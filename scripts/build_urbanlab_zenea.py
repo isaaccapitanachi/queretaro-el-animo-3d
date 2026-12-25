@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CACHE_PKL = ROOT / "refs" / "urbanlab" / "cache_centro.pkl"
 TRANSFORM_JSON = ROOT / "refs" / "urbanlab" / "transform.json"
 CITY_JSON = ROOT / "public" / "data" / "queretaro.json"
+DENUE_JSON = ROOT / "public" / "data" / "denue_queretaro.json"
 HEIGHTS_JSON = ROOT / "public" / "data" / "queretaro_heights.json"
 AERIAL_JPG = ROOT / "public" / "data" / "queretaro_aerial.jpg"
 OUT_JSON = ROOT / "public" / "data" / "urbanlab_zenea.json"
@@ -57,6 +58,31 @@ def load_transform():
         return (tx + s * (c * u - si * v), ty - s * (si * u + c * v))
 
     return to_game, {"pivotDxf": [cx_d, cy_d], "tx": round(tx, 3), "ty": round(ty, 3), "thetaRad": round(th, 6), "scale": s}
+
+
+def denue_host_indices(city) -> set[int]:
+    """OSM building indices anchoring DENUE storefronts (signs snapped to their
+    facades in build_denue.py). These buildings must NEVER be suppressed by a
+    pilot, or the storefront floats/cuts into the replacement footprint."""
+    data = json.loads(DENUE_JSON.read_text(encoding="utf-8"))
+    polys = []
+    for b in city["buildings"]:
+        p = Polygon(b["p"])
+        if not p.is_valid:
+            p = p.buffer(0)
+        polys.append(p)
+    tree = STRtree(polys)
+    hosts: set[int] = set()
+    for st in data["stores"]:
+        pt = Point(float(st["x"]), float(st["z"]))
+        best = None
+        for i in tree.query(pt.buffer(1.0), predicate="intersects"):
+            d = polys[int(i)].distance(pt)
+            if best is None or d < best[0]:
+                best = (d, int(i))
+        if best is not None and best[0] <= 1.0:
+            hosts.add(best[1])
+    return hosts
 
 
 def sample_aerial_hex(aerial_arr: np.ndarray, poly: Polygon) -> str:
@@ -166,9 +192,27 @@ def main() -> None:
         area_bonus = 0.8 if area > 1800 else 0.0
         return round(max(5.8, min(13.2, base_h + jitter + area_bonus)), 2)
 
-    # 3. Real OSM hero footprints to preserve untouched (subtract from Catastro)
+    # 3. Impossible-to-overlap rule: OSM buildings inside the pilot that are
+    # heroes, specials/named, or anchor a DENUE storefront are KEPT untouched
+    # (generated footprints are clipped around them). Only generic boxes with
+    # no business anchor may be suppressed/replaced.
+    denue_hosts = denue_host_indices(city)
+    pilot_zone = pilot_union.buffer(2.0, join_style=2)
+    keep_set = set(KEEP_OSM_INDICES)
+    for i, b in enumerate(city["buildings"]):
+        bp = Polygon(b["p"])
+        if not bp.is_valid:
+            bp = bp.buffer(0)
+        if bp.geom_type != "Polygon" or not bp.intersects(pilot_zone):
+            continue
+        is_special = b["t"] not in ("hist", "") or bool(b.get("n"))
+        if is_special or i in denue_hosts:
+            keep_set.add(i)
+    keep_indices = sorted(keep_set)
+    print(f"Kept OSM buildings (heroes/specials/DENUE hosts): {keep_indices}")
+
     keep_polys = []
-    for idx in KEEP_OSM_INDICES:
+    for idx in keep_indices:
         p = Polygon(city["buildings"][idx]["p"]).buffer(0.25, join_style=2)
         if not p.is_valid:
             p = p.buffer(0)
@@ -289,8 +333,8 @@ def main() -> None:
     # Count replaced 'hist' buildings inside the 9 pilot Manzanas (with 2m buffer matching runtime skip)
     skip_manz_polys = [m.buffer(2.0, join_style=2).simplify(0.5, preserve_topology=True) for m in pilot_manz]
     skip_hist_count = 0
-    for b in city["buildings"]:
-        if b["t"] != "hist":
+    for bi, b in enumerate(city["buildings"]):
+        if b["t"] != "hist" or bi in keep_set:
             continue
         cx = sum(p[0] for p in b["p"]) / len(b["p"])
         cz = sum(p[1] for p in b["p"]) / len(b["p"])
@@ -306,7 +350,7 @@ def main() -> None:
         "zone": "jardin_zenea_ring1",
         "note": "Piloto de geometría fina en las 9 manzanas construidas alrededor de Jardín Zenea (excluye Jardín Zenea y Plaza Constitución).",
         "transform": tr_meta,
-        "keepOsmIndices": list(KEEP_OSM_INDICES),
+        "keepOsmIndices": keep_indices,
         "replacedHistCount": skip_hist_count,
         "skipHistManzanas": skip_rings,
         "buildings": buildings_out,
@@ -344,7 +388,7 @@ def main() -> None:
         draw.polygon([pt(x, z) for x, z in b["p"]], fill=(*rgb, 210), outline=(60, 38, 26, 255))
         for hole in b.get("holes", []):
             draw.polygon([pt(x, z) for x, z in hole], fill=(247, 243, 234, 255), outline=(90, 60, 40, 255))
-    for idx in KEEP_OSM_INDICES:
+    for idx in keep_indices:
         draw.polygon([pt(x, z) for x, z in city["buildings"][idx]["p"]], fill=(45, 115, 225, 110), outline=(20, 70, 185, 255))
     img.save(PREVIEW_PNG)
     print(f"Saved preview {PREVIEW_PNG}")

@@ -645,6 +645,9 @@ function buildBuildingsMeshes(
     ...(urbanlabPilots ?? [])
   ]
   const skipHistPolys = urbanlabAllPilots.flatMap((p) => p.skipHistManzanas ?? [])
+  // Never-overlap rule: buildings listed in a pilot's keepOsmIndices (heroes,
+  // specials, DENUE storefront hosts) are never suppressed by any pilot.
+  const pilotKeepIndices = new Set(urbanlabAllPilots.flatMap((p) => p.keepOsmIndices ?? []))
   const insidePilotBlock = (x: number, z: number): boolean => {
     for (let i = 0; i < skipHistPolys.length; i++) {
       if (pointInPolygon(x, z, skipHistPolys[i])) return true
@@ -690,7 +693,7 @@ function buildBuildingsMeshes(
       }
       cx /= pts.length
       cz /= pts.length
-      if (b.t === 'hist' && insidePilotBlock(cx, cz)) continue
+      if (b.t === 'hist' && !pilotKeepIndices.has(bIdx) && insidePilotBlock(cx, cz)) continue
       if (isGenericBox && insideGenericPilot(cx, cz, bIdx)) continue
     }
     entries.push({
