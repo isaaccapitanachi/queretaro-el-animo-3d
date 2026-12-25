@@ -159,7 +159,7 @@ async function init() {
   })
   ps1PostScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), ps1PostMat))
 
-  let renderStyle: RenderStyle = 'ps1'
+  let renderStyle: RenderStyle = 'hd'
   let ps1SnapWanted = true
   const syncPs1Snap = () => {
     ps1SnapUniforms.uPs1SnapEnabled.value = renderStyle === 'ps1' && ps1SnapWanted ? 1.0 : 0.0
@@ -173,7 +173,7 @@ async function init() {
     })
     syncPs1Snap()
   }
-  applyRenderStyle('ps1')
+  applyRenderStyle('hd')
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#b6d6ec')
@@ -359,8 +359,8 @@ async function init() {
   applyPs1VertexSnap(vehicles.qrobus.root)
   syncPs1Snap()
 
-  let activeVehicleId: VehicleId = 'animo'
-  let activeVehicle: PlayerVehicle = vehicles.animo
+  let activeVehicleId: VehicleId = 'march'
+  let activeVehicle: PlayerVehicle = vehicles.march
 
   const minimap = new CityMinimap(minimapCanvas, cityData)
   const audio = new AnimoAudio()
@@ -1056,12 +1056,14 @@ hudBackdrop.addEventListener('click', () => {
     ps1PostMat.uniforms.uPs1Res.value.set(nextPs1.width, nextPs1.height)
   })
 
-  // Initial mood & camera snap — Atardecer as the star atmosphere (ESTETICA.md Etapa 2)
-  applyTimeOfDay('sunset')
+  // Initial mood & vehicle — Día + March '13 + HD por defecto para revisión ágil
+  // (temporal: el arranque clásico era Atardecer + El Ánimo + PS1)
+  applyTimeOfDay('day')
   vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
   vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
   activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
   activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
+  setVehicle('march')
   locationLabel.textContent = city.getStreetAt(vehicle.x, vehicle.z)
   snapCameraToVehicle()
 
