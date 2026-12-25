@@ -66,7 +66,7 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, groundTex] = await Promise.all([
+  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, groundTex] = await Promise.all([
     fetch('./data/queretaro.json'),
     fetch('./data/denue_queretaro.json').catch(() => null),
     fetch('./data/qrobus_stops.json').catch(() => null),
@@ -76,6 +76,7 @@ async function init() {
     fetch('./data/queretaro_canopy_trees.json').catch(() => null),
     fetch('./data/urbanlab_zenea.json').catch(() => null),
     fetch('./data/urbanlab_mirador_v2.json').catch(() => null),
+    fetch('./data/urbanlab_centro_oriente.json').catch(() => null),
     new THREE.TextureLoader().loadAsync('./data/queretaro_aerial.jpg').catch(() => undefined)
   ])
   if (!resp.ok) {
@@ -94,12 +95,14 @@ async function init() {
     urbanlabZeneaResp && urbanlabZeneaResp.ok ? ((await urbanlabZeneaResp.json()) as UrbanLabPilotData) : null
   const urbanlabMiradorData =
     urbanlabMiradorResp && urbanlabMiradorResp.ok ? ((await urbanlabMiradorResp.json()) as UrbanLabPilotData) : null
+  const urbanlabCentroData =
+    urbanlabCentroResp && urbanlabCentroResp.ok ? ((await urbanlabCentroResp.json()) as UrbanLabPilotData) : null
   const aerialOpts: AerialCityOptions = {
     groundTex,
     roofColors: roofsData?.colors,
     canopyTrees: canopyData?.trees,
     urbanlabZenea: urbanlabZeneaData ?? undefined,
-    urbanlabPilots: urbanlabMiradorData ? [urbanlabMiradorData] : undefined
+    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData].filter((p): p is UrbanLabPilotData => p !== null)
   }
 
   const terrain = createTerrainSampler(demData)

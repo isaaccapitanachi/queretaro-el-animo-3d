@@ -145,7 +145,7 @@ export interface UrbanLabPilotData {
   keepOsmIndices?: number[]
   replacedHistCount: number
   replacedGenericCount?: number
-  skipHistManzanas: Vec2[][]
+  skipHistManzanas?: Vec2[][]
   skipGenericManzanas?: Vec2[][]
   buildings: UrbanLabBuilding[]
 }

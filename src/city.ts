@@ -644,7 +644,10 @@ function buildBuildingsMeshes(
     ...(urbanlabZenea ? [urbanlabZenea] : []),
     ...(urbanlabPilots ?? [])
   ]
-  const skipHistPolys = urbanlabAllPilots.flatMap((p) => p.skipHistManzanas ?? [])
+  // A pilot's skip rings suppress 'hist' boxes; when a pilot only declares
+  // skipGenericManzanas (shared rings for both hist + generic suppression)
+  // those rings also apply to hist boxes.
+  const skipHistPolys = urbanlabAllPilots.flatMap((p) => p.skipHistManzanas ?? p.skipGenericManzanas ?? [])
   // Never-overlap rule: buildings listed in a pilot's keepOsmIndices (heroes,
   // specials, DENUE storefront hosts) are never suppressed by any pilot.
   const pilotKeepIndices = new Set(urbanlabAllPilots.flatMap((p) => p.keepOsmIndices ?? []))
