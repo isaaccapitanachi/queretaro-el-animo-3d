@@ -1138,7 +1138,7 @@ function buildStreetStalls(
       metalBatch.toGeometry(),
       new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.65, metalness: 0.22 })
     )
-    m.castShadow = true
+    m.castShadow = false
     group.add(m)
   }
   if (counterBatch.pos.length > 0) {
@@ -1305,7 +1305,7 @@ function buildColonialBenches(
       ironBatch.toGeometry(),
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.58 })
     )
-    im.castShadow = true
+    im.castShadow = false
     group.add(im)
   }
 
@@ -1445,7 +1445,7 @@ function buildPapelPicadoAndFestoons(
         metalness: 0.42
       })
     )
-    postsMesh.castShadow = true
+    postsMesh.castShadow = false
     group.add(postsMesh)
   }
 
@@ -1684,13 +1684,13 @@ function buildInstancedPedestrians(
     return { group, update: () => {} }
   }
 
-  const count = peds.length
   const clothMat = new THREE.MeshStandardMaterial({
     map: getPs1SidewalkTexture(),
     roughness: 0.9
   })
   const skinMat = new THREE.MeshStandardMaterial({ roughness: 0.78 })
   const hairMat = new THREE.MeshStandardMaterial({ color: 0x221b17, roughness: 0.92 })
+  const apronMat = new THREE.MeshStandardMaterial({ color: 0xf4eee4, roughness: 0.92 })
 
   const torsoGeo = new THREE.BoxGeometry(0.32, 0.48, 0.2)
   const headGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24)
@@ -1701,44 +1701,53 @@ function buildInstancedPedestrians(
   const armGeo = new THREE.BoxGeometry(0.09, 0.42, 0.1)
   armGeo.translate(0, -0.21, 0)
 
-  const vendorCount = peds.filter((p) => p.kind === 'vendor').length
-  const apronMat = new THREE.MeshStandardMaterial({ color: 0xf4eee4, roughness: 0.92 })
-
-  const torsoInst = new THREE.InstancedMesh(torsoGeo, clothMat, count)
-  const headInst = new THREE.InstancedMesh(headGeo, skinMat, count)
-  const hairInst = new THREE.InstancedMesh(hairGeo, hairMat, count)
-  const leftLegInst = new THREE.InstancedMesh(legGeo, clothMat, count)
-  const rightLegInst = new THREE.InstancedMesh(legGeo, clothMat, count)
-  const leftArmInst = new THREE.InstancedMesh(armGeo, clothMat, count)
-  const rightArmInst = new THREE.InstancedMesh(armGeo, clothMat, count)
-  const apronInst = vendorCount > 0 ? new THREE.InstancedMesh(apronGeo, apronMat, vendorCount) : null
-
   const shirtPalette = [0xd64e3e, 0x2a66a8, 0xeee9df, 0x3b8456, 0xe8ad2c, 0x7b47b8, 0x363b42, 0xd87b94]
   const kidPalette = [0xff5c5c, 0x24b6d4, 0xffd233, 0x52c44d, 0xf24da6, 0x4580ff]
   const pantsPalette = [0x243248, 0x2d2d30, 0x5c4a3c, 0x3e4c5e]
   const skinPalette = [0xd49c74, 0xc2865e, 0xdfb08c, 0xa86f4c]
   const tmpCol = new THREE.Color()
 
-  for (let i = 0; i < count; i++) {
-    const pal = peds[i].kind === 'kid' ? kidPalette : shirtPalette
-    tmpCol.setHex(pal[i % pal.length])
-    torsoInst.setColorAt(i, tmpCol)
-    leftArmInst.setColorAt(i, tmpCol)
-    rightArmInst.setColorAt(i, tmpCol)
+  // Split static (vendors + seated bench locals) from dynamic (walkers + kids)
+  // so static pose matrices upload ONCE at startup instead of every frame.
+  const staticPeds = peds.filter((p) => p.kind === 'vendor' || p.kind === 'seated')
+  const dynamicPeds = peds.filter((p) => p.kind === 'walker' || p.kind === 'kid')
 
-    tmpCol.setHex(pantsPalette[i % pantsPalette.length])
-    leftLegInst.setColorAt(i, tmpCol)
-    rightLegInst.setColorAt(i, tmpCol)
+  const makePedBatch = (list: typeof peds) => {
+    const n = list.length
+    const hasApron = list.filter((p) => p.kind === 'vendor').length
+    const torsoInst = new THREE.InstancedMesh(torsoGeo, clothMat, n)
+    const headInst = new THREE.InstancedMesh(headGeo, skinMat, n)
+    const hairInst = new THREE.InstancedMesh(hairGeo, hairMat, n)
+    const leftLegInst = new THREE.InstancedMesh(legGeo, clothMat, n)
+    const rightLegInst = new THREE.InstancedMesh(legGeo, clothMat, n)
+    const leftArmInst = new THREE.InstancedMesh(armGeo, clothMat, n)
+    const rightArmInst = new THREE.InstancedMesh(armGeo, clothMat, n)
+    const apronInst = hasApron > 0 ? new THREE.InstancedMesh(apronGeo, apronMat, hasApron) : null
 
-    tmpCol.setHex(skinPalette[i % skinPalette.length])
-    headInst.setColorAt(i, tmpCol)
+    for (let i = 0; i < n; i++) {
+      const pal = list[i].kind === 'kid' ? kidPalette : shirtPalette
+      tmpCol.setHex(pal[i % pal.length])
+      torsoInst.setColorAt(i, tmpCol)
+      leftArmInst.setColorAt(i, tmpCol)
+      rightArmInst.setColorAt(i, tmpCol)
+
+      tmpCol.setHex(pantsPalette[i % pantsPalette.length])
+      leftLegInst.setColorAt(i, tmpCol)
+      rightLegInst.setColorAt(i, tmpCol)
+
+      tmpCol.setHex(skinPalette[i % skinPalette.length])
+      headInst.setColorAt(i, tmpCol)
+    }
+    for (const inst of [torsoInst, headInst, leftLegInst, rightLegInst, leftArmInst, rightArmInst]) {
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true
+    }
+    group.add(torsoInst, headInst, hairInst, leftLegInst, rightLegInst, leftArmInst, rightArmInst)
+    if (apronInst) group.add(apronInst)
+    return { list, torsoInst, headInst, hairInst, leftLegInst, rightLegInst, leftArmInst, rightArmInst, apronInst }
   }
-  for (const inst of [torsoInst, headInst, leftLegInst, rightLegInst, leftArmInst, rightArmInst]) {
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true
-  }
 
-  group.add(torsoInst, headInst, hairInst, leftLegInst, rightLegInst, leftArmInst, rightArmInst)
-  if (apronInst) group.add(apronInst)
+  const staticBatch = staticPeds.length > 0 ? makePedBatch(staticPeds) : null
+  const dynamicBatch = dynamicPeds.length > 0 ? makePedBatch(dynamicPeds) : null
 
   // Reusable math temporaries to avoid per-frame allocations
   const mat = new THREE.Matrix4()
@@ -1750,10 +1759,11 @@ function buildInstancedPedestrians(
   const yAxis = new THREE.Vector3(0, 1, 0)
   const xAxis = new THREE.Vector3(1, 0, 0)
 
-  const writeInstances = (dt: number, timeSec: number) => {
+  const writeBatch = (batch: NonNullable<typeof staticBatch>, dt: number, timeSec: number) => {
+    const list = batch.list
     let apronIdx = 0
-    for (let i = 0; i < count; i++) {
-      const p = peds[i]
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i]
       const s = p.scale
       scale.set(s, s, s)
 
@@ -1797,15 +1807,12 @@ function buildInstancedPedestrians(
         legSwing = Math.sin(timeSec * 12.2 + p.phase) * 0.85
         armSwing = -legSwing * 0.9
       } else if (p.kind === 'vendor') {
-        bob = Math.sin(timeSec * 1.8 + p.phase) * 0.015
-        yaw = (p.fixedYaw ?? 0) + Math.sin(timeSec * 0.85 + p.phase) * 0.14
-        headYaw = Math.sin(timeSec * 1.2 + p.phase) * 0.24
-        armSwing = Math.sin(timeSec * 2.1 + p.phase) * 0.18
+        yaw = p.fixedYaw ?? 0
+        headYaw = Math.sin(p.phase) * 0.12
+        armSwing = -0.14
       } else {
-        // Seated resting posture on colonial bench
         seatedDrop = -0.34
-        bob = Math.sin(timeSec * 1.4 + p.phase) * 0.01
-        headYaw = Math.sin(timeSec * 0.65 + p.phase) * 0.22
+        headYaw = Math.sin(p.phase) * 0.10
         legSwing = -1.12
         armSwing = -0.32
       }
@@ -1817,67 +1824,67 @@ function buildInstancedPedestrians(
       quat.setFromAxisAngle(yAxis, yaw)
       headQuat.setFromAxisAngle(yAxis, yaw + headYaw)
 
-      // Torso
       pos.set(px, baseY + 1.06 * s, pz)
       mat.compose(pos, quat, scale)
-      torsoInst.setMatrixAt(i, mat)
+      batch.torsoInst.setMatrixAt(i, mat)
 
-      // Head & hair
       pos.set(px, baseY + 1.46 * s, pz)
       mat.compose(pos, headQuat, scale)
-      headInst.setMatrixAt(i, mat)
+      batch.headInst.setMatrixAt(i, mat)
       pos.set(px, baseY + 1.56 * s, pz)
       mat.compose(pos, headQuat, scale)
-      hairInst.setMatrixAt(i, mat)
+      batch.hairInst.setMatrixAt(i, mat)
 
-      // Vendor market apron right across torso front
-      if (p.kind === 'vendor' && apronInst) {
+      if (p.kind === 'vendor' && batch.apronInst) {
         pos.set(px + 0.115 * sinY, baseY + 0.90 * s, pz + 0.115 * cosY)
         mat.compose(pos, quat, scale)
-        apronInst.setMatrixAt(apronIdx++, mat)
+        batch.apronInst.setMatrixAt(apronIdx++, mat)
       }
 
-      // Left / Right Legs
-      const leftLegAng = p.kind === 'seated' ? legSwing : legSwing
+      const leftLegAng = legSwing
       const rightLegAng = p.kind === 'seated' ? legSwing : -legSwing
       partQuat.setFromAxisAngle(xAxis, leftLegAng).premultiply(quat)
       pos.set(px - 0.085 * s * cosY, baseY + 0.82 * s, pz + 0.085 * s * sinY)
       mat.compose(pos, partQuat, scale)
-      leftLegInst.setMatrixAt(i, mat)
+      batch.leftLegInst.setMatrixAt(i, mat)
 
       partQuat.setFromAxisAngle(xAxis, rightLegAng).premultiply(quat)
       pos.set(px + 0.085 * s * cosY, baseY + 0.82 * s, pz - 0.085 * s * sinY)
       mat.compose(pos, partQuat, scale)
-      rightLegInst.setMatrixAt(i, mat)
+      batch.rightLegInst.setMatrixAt(i, mat)
 
-      // Left / Right Arms
-      const leftArmAng = p.kind === 'seated' ? armSwing : armSwing
+      const leftArmAng = armSwing
       const rightArmAng = p.kind === 'seated' ? armSwing : -armSwing
       partQuat.setFromAxisAngle(xAxis, leftArmAng).premultiply(quat)
       pos.set(px - 0.21 * s * cosY, baseY + 1.24 * s, pz + 0.21 * s * sinY)
       mat.compose(pos, partQuat, scale)
-      leftArmInst.setMatrixAt(i, mat)
+      batch.leftArmInst.setMatrixAt(i, mat)
 
       partQuat.setFromAxisAngle(xAxis, rightArmAng).premultiply(quat)
       pos.set(px + 0.21 * s * cosY, baseY + 1.24 * s, pz - 0.21 * s * sinY)
       mat.compose(pos, partQuat, scale)
-      rightArmInst.setMatrixAt(i, mat)
+      batch.rightArmInst.setMatrixAt(i, mat)
     }
 
-    torsoInst.instanceMatrix.needsUpdate = true
-    headInst.instanceMatrix.needsUpdate = true
-    hairInst.instanceMatrix.needsUpdate = true
-    leftLegInst.instanceMatrix.needsUpdate = true
-    rightLegInst.instanceMatrix.needsUpdate = true
-    leftArmInst.instanceMatrix.needsUpdate = true
-    rightArmInst.instanceMatrix.needsUpdate = true
-    if (apronInst) apronInst.instanceMatrix.needsUpdate = true
+    batch.torsoInst.instanceMatrix.needsUpdate = true
+    batch.headInst.instanceMatrix.needsUpdate = true
+    batch.hairInst.instanceMatrix.needsUpdate = true
+    batch.leftLegInst.instanceMatrix.needsUpdate = true
+    batch.rightLegInst.instanceMatrix.needsUpdate = true
+    batch.leftArmInst.instanceMatrix.needsUpdate = true
+    batch.rightArmInst.instanceMatrix.needsUpdate = true
+    if (batch.apronInst) batch.apronInst.instanceMatrix.needsUpdate = true
   }
 
-  // Initial pose at t=0
-  writeInstances(0, 0)
+  // Upload static vendors/seated once; animate only dynamic walkers/kids per frame
+  if (staticBatch) writeBatch(staticBatch, 0, 0)
+  if (dynamicBatch) writeBatch(dynamicBatch, 0, 0)
 
-  return { group, update: writeInstances }
+  const updateDynamic = (dt: number, timeSec: number) => {
+    if (dynamicBatch) writeBatch(dynamicBatch, dt, timeSec)
+  }
+
+  return { group, update: updateDynamic }
 }
 
 /**

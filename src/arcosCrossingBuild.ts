@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Vec2 } from './types'
 import type { ColliderShape } from './city'
 import {
@@ -786,13 +787,14 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
     }
   }
 
+  const benchSeatMat = new THREE.MeshStandardMaterial({ color: 0xd9c3ad, roughness: 0.85 })
   const addBench = (p: number, q: number, face: number, baseY = espTop + 0.03) => {
     const g = new THREE.Group()
     g.position.set(p, baseY, q)
     g.rotation.y = face
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.55), new THREE.MeshStandardMaterial({ color: 0xd9c3ad, roughness: 0.85 }))
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.55), benchSeatMat)
     seat.position.y = 0.46
-    seat.castShadow = true
+    seat.castShadow = false
     g.add(seat)
     for (const sx of [-0.72, 0.72]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.48), pinkDarkMat)
@@ -989,6 +991,78 @@ export function buildBQCrossing(colliders: ColliderShape[]): THREE.Group {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 4.6, 6), darkSteel)
     post.position.set(pp, 2.3, -24.5)
     frame.add(post)
+  }
+
+  // Batch repeated static single-material meshes under `frame` to cut ~350+ draw calls to ~25.
+  // Preserves exact local transforms, colliders, multi-material highway signs, and castShadow buckets.
+  frame.updateMatrixWorld(true)
+  const frameInv = new THREE.Matrix4().copy(frame.matrixWorld).invert()
+  const relMat = new THREE.Matrix4()
+  const tmpBox = new THREE.Box3()
+  const tmpSize = new THREE.Vector3()
+  type Bucket = { mat: THREE.Material; castShadow: boolean; receiveShadow: boolean; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }
+  const buckets = new Map<string, Bucket>()
+  const toVisit: THREE.Mesh[] = []
+  frame.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && !Array.isArray(obj.material)) {
+      toVisit.push(obj)
+    }
+  })
+  for (const m of toVisit) {
+    // Disable shadows on low/thin props (<0.5m height or thin posts/bollards <0.35m wide)
+    if (m.castShadow) {
+      m.geometry.computeBoundingBox()
+      if (m.geometry.boundingBox) {
+        tmpBox.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)
+        tmpBox.getSize(tmpSize)
+        if (tmpSize.y < 0.5 || (tmpSize.x < 0.35 && tmpSize.z < 0.35)) {
+          m.castShadow = false
+        }
+      }
+    }
+    const mat = m.material as THREE.Material
+    const hasUv = Boolean(m.geometry.getAttribute('uv'))
+    const hasCol = Boolean(m.geometry.getAttribute('color'))
+    const key = `${mat.uuid}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${hasUv ? 1 : 0}|${hasCol ? 1 : 0}`
+    let b = buckets.get(key)
+    if (!b) {
+      b = { mat, castShadow: m.castShadow, receiveShadow: m.receiveShadow, geos: [], meshes: [] }
+      buckets.set(key, b)
+    }
+    relMat.multiplyMatrices(frameInv, m.matrixWorld)
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()
+    g.applyMatrix4(relMat)
+    if (!g.getAttribute('normal')) g.computeVertexNormals()
+    for (const attrName of Object.keys(g.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv' && attrName !== 'color') {
+        g.deleteAttribute(attrName)
+      }
+    }
+    b.geos.push(g)
+    b.meshes.push(m)
+  }
+  for (const b of buckets.values()) {
+    if (b.meshes.length < 2) {
+      for (const g of b.geos) g.dispose()
+      continue
+    }
+    const merged = mergeGeometries(b.geos, false)
+    for (const g of b.geos) g.dispose()
+    if (!merged) continue
+    merged.computeBoundingSphere()
+    const mergedMesh = new THREE.Mesh(merged, b.mat)
+    mergedMesh.castShadow = b.castShadow
+    mergedMesh.receiveShadow = b.receiveShadow
+    frame.add(mergedMesh)
+    for (const old of b.meshes) {
+      old.parent?.remove(old)
+      old.geometry.dispose()
+    }
+  }
+  // Drop now-empty wrapper groups (benches, gantries)
+  for (let i = frame.children.length - 1; i >= 0; i--) {
+    const ch = frame.children[i]
+    if (ch instanceof THREE.Group && ch.children.length === 0) frame.remove(ch)
   }
 
   return group

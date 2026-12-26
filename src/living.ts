@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { CityData, TimeOfDay } from './types'
 import { bqLaneCenter, bqLoc, bqTrafficElevation, bqUnloc } from './arcosCrossing'
 import {
@@ -611,26 +612,127 @@ function buildArcosCorridorProps(
   // --- 1. CONTINUOUS NAMED COMMERCIAL CORRIDOR ALONG BOTH SIDES OF CALZADA DE LOS ARCOS ---
   // (The Blvd. Bernardo Quintana × Calzada de los Arcos crossing itself — sunken carriageways,
   //  bridge, esplanade, fountain, signage and railings — is built in src/arcosCrossingBuild.ts)
+  const storeRoofMat = new THREE.MeshStandardMaterial({ map: getPs1RoofTexture(), color: 0xcabaa8, roughness: 0.92 })
+  const storeWallBatchMat = new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), color: 0xffffff, vertexColors: true, roughness: 0.86 })
+  const storePergolaCanopyMat = new THREE.MeshStandardMaterial({ color: 0xf4f2ee })
+  const storeUmbrellaMat = new THREE.MeshStandardMaterial({ color: 0xd13838, roughness: 0.7 })
+  const storeYellowMat = new THREE.MeshStandardMaterial({ color: 0xf7c600 })
+  const storeWallGeos: THREE.BufferGeometry[] = []
+  const storeSkirtGeos: THREE.BufferGeometry[] = []
+  const storeRoofGeos: THREE.BufferGeometry[] = []
+  const storePropBuckets = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[] }>()
+  const storeAwningMats = new Map<number, THREE.MeshStandardMaterial>()
+  const tmpStoreCol = new THREE.Color()
+  const storeMat4 = new THREE.Matrix4()
+  const storePos = new THREE.Vector3()
+  const storeQuat = new THREE.Quaternion()
+  const storeScale = new THREE.Vector3(1, 1, 1)
+  const storeEuler = new THREE.Euler()
+
+  const addStorePropGeo = (mat: THREE.Material, geo: THREE.BufferGeometry, worldM: THREE.Matrix4) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone()
+    geo.dispose()
+    g.applyMatrix4(worldM)
+    if (!g.getAttribute('normal')) g.computeVertexNormals()
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k)
+    }
+    let b = storePropBuckets.get(mat.uuid)
+    if (!b) {
+      b = { mat, geos: [] }
+      storePropBuckets.set(mat.uuid, b)
+    }
+    b.geos.push(g)
+  }
+
+  const paintVertexColor = (g: THREE.BufferGeometry, hex: number) => {
+    tmpStoreCol.setHex(hex)
+    const n = g.attributes.position.count
+    const cols = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      cols[i * 3] = tmpStoreCol.r
+      cols[i * 3 + 1] = tmpStoreCol.g
+      cols[i * 3 + 2] = tmpStoreCol.b
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3))
+  }
+
+  const extractBoxFace = (srcNonIdx: THREE.BufferGeometry, faceIdx: number, worldM: THREE.Matrix4): THREE.BufferGeometry => {
+    const start = faceIdx * 6
+    const g = new THREE.BufferGeometry()
+    const posArr = new Float32Array(6 * 3)
+    const normArr = new Float32Array(6 * 3)
+    const uvArr = new Float32Array(6 * 2)
+    const sp = srcNonIdx.attributes.position
+    const sn = srcNonIdx.attributes.normal
+    const su = srcNonIdx.attributes.uv
+    for (let i = 0; i < 6; i++) {
+      posArr[i * 3] = sp.getX(start + i)
+      posArr[i * 3 + 1] = sp.getY(start + i)
+      posArr[i * 3 + 2] = sp.getZ(start + i)
+      normArr[i * 3] = sn.getX(start + i)
+      normArr[i * 3 + 1] = sn.getY(start + i)
+      normArr[i * 3 + 2] = sn.getZ(start + i)
+      uvArr[i * 2] = su.getX(start + i)
+      uvArr[i * 2 + 1] = su.getY(start + i)
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
+    g.setAttribute('normal', new THREE.BufferAttribute(normArr, 3))
+    g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2))
+    g.applyMatrix4(worldM)
+    return g
+  }
+
   const addStore = (
     along: number, perp: number, yaw: number,
     w: number, h: number, d: number, bodyColor: number, faceTex?: THREE.CanvasTexture,
     opts?: { pergola?: boolean; umbrellas?: boolean; bollards?: boolean; awningColor?: number; greenFence?: boolean; metalFence?: boolean }
   ) => {
-    const g = placeAt(along, perp, yaw)
-    const wallMat = new THREE.MeshStandardMaterial({ map: getPs1StuccoTexture(), color: bodyColor, roughness: 0.86 })
-    const faceMat = faceTex ? new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.58 }) : wallMat
-    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [
-      wallMat, wallMat, new THREE.MeshStandardMaterial({ map: getPs1RoofTexture(), color: 0xcabaa8, roughness: 0.92 }), wallMat, wallMat, faceMat
-    ])
-    box.position.set(0, h * 0.5, d * 0.5); box.castShadow = true; box.receiveShadow = true; g.add(box)
+    const storeRot = rotAlong + yaw
+    const gx = p1[0] + ux * along + nx * perp
+    const gz = p1[1] + uz * along + nz * perp
+    const gy = sampleY(gx, gz)
+    const baseM = new THREE.Matrix4().compose(
+      storePos.set(gx, gy, gz),
+      storeQuat.setFromEuler(storeEuler.set(0, storeRot, 0)),
+      storeScale.set(1, 1, 1)
+    )
+    const composeLocal = (lx: number, ly: number, lz: number, rx = 0) => {
+      const lm = new THREE.Matrix4().compose(
+        storePos.set(lx, ly, lz),
+        storeQuat.setFromEuler(storeEuler.set(rx, 0, 0)),
+        storeScale.set(1, 1, 1)
+      )
+      return storeMat4.clone().multiplyMatrices(baseM, lm)
+    }
+
+    const boxM = composeLocal(0, h * 0.5, d * 0.5)
+    const rawBox = new THREE.BoxGeometry(w, h, d)
+    const boxNonIdx = rawBox.toNonIndexed()
+    rawBox.dispose()
+
+    // Faces: 0:+X, 1:-X, 2:+Y roof, 3:-Y bottom, 4:+Z back, 5:-Z front
+    for (let f = 0; f < 6; f++) {
+      if (f === 2) {
+        storeRoofGeos.push(extractBoxFace(boxNonIdx, 2, boxM))
+      } else if (f === 5 && faceTex) {
+        const faceGeo = extractBoxFace(boxNonIdx, 5, boxM)
+        faceGeo.computeBoundingSphere()
+        const faceMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.58 })
+        const fm = new THREE.Mesh(faceGeo, faceMat)
+        fm.receiveShadow = true
+        group.add(fm)
+      } else {
+        const fg = extractBoxFace(boxNonIdx, f, boxM)
+        paintVertexColor(fg, bodyColor)
+        storeWallGeos.push(fg)
+      }
+    }
+    boxNonIdx.dispose()
 
     // Foundation skirt so wide storefronts stay grounded on Calzada de los Arcos slopes
-    const storeRot = rotAlong + yaw
     const cosR = Math.cos(storeRot)
     const sinR = Math.sin(storeRot)
-    const gx = g.position.x
-    const gz = g.position.z
-    const gy = g.position.y
     let minCornerY = gy
     for (const cx of [-w * 0.5, w * 0.5]) {
       for (const cz of [0, d]) {
@@ -639,44 +741,47 @@ function buildArcosCorridorProps(
       }
     }
     const skirtH = Math.max(1.4, gy - minCornerY + 0.5)
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(w, skirtH, d), wallMat)
-    skirt.position.set(0, -skirtH * 0.5, d * 0.5)
-    skirt.receiveShadow = true
-    g.add(skirt)
+    const skRaw = new THREE.BoxGeometry(w, skirtH, d)
+    const sk = skRaw.toNonIndexed()
+    skRaw.dispose()
+    sk.applyMatrix4(composeLocal(0, -skirtH * 0.5, d * 0.5))
+    paintVertexColor(sk, bodyColor)
+    storeSkirtGeos.push(sk)
 
     if (opts?.awningColor !== undefined) {
-      const aw = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.32, 2.2), new THREE.MeshStandardMaterial({ color: opts.awningColor }))
-      aw.position.set(0, 3.3, -1.0); aw.rotation.x = 0.22; g.add(aw)
+      let awMat = storeAwningMats.get(opts.awningColor)
+      if (!awMat) {
+        awMat = new THREE.MeshStandardMaterial({ color: opts.awningColor })
+        storeAwningMats.set(opts.awningColor, awMat)
+      }
+      addStorePropGeo(awMat, new THREE.BoxGeometry(w + 0.2, 0.32, 2.2), composeLocal(0, 3.3, -1.0, 0.22))
     }
     if (opts?.pergola) {
-      const can = new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 0.16, 3.2), new THREE.MeshStandardMaterial({ color: 0xf4f2ee }))
-      can.position.set(0, 3.35, -1.6); can.rotation.x = 0.08; g.add(can)
+      addStorePropGeo(storePergolaCanopyMat, new THREE.BoxGeometry(w - 0.6, 0.16, 3.2), composeLocal(0, 3.35, -1.6, 0.08))
       for (let px = -w * 0.42; px <= w * 0.42; px += 3.6) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.55, 0.14), darkSteel); col.position.set(px, 1.07, -2.9); g.add(col)
+        addStorePropGeo(darkSteel, new THREE.BoxGeometry(0.14, 4.55, 0.14), composeLocal(px, 1.07, -2.9))
       }
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 2.3, 0.18), darkSteel); rail.position.set(0, -0.05, -3.0); g.add(rail)
+      addStorePropGeo(darkSteel, new THREE.BoxGeometry(w - 0.4, 2.3, 0.18), composeLocal(0, -0.05, -3.0))
     }
     if (opts?.umbrellas) {
-      const umbMat = new THREE.MeshStandardMaterial({ color: 0xd13838, roughness: 0.7 })
       for (const uxPos of [-3.4, 0, 3.4]) {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.2, 6), darkSteel); pole.position.set(uxPos, 0.8, -1.7); g.add(pole)
-        const top = new THREE.Mesh(new THREE.ConeGeometry(1.45, 0.55, 8), umbMat); top.position.set(uxPos, 2.45, -1.7); g.add(top)
+        addStorePropGeo(darkSteel, new THREE.CylinderGeometry(0.04, 0.04, 3.2, 6), composeLocal(uxPos, 0.8, -1.7))
+        addStorePropGeo(storeUmbrellaMat, new THREE.ConeGeometry(1.45, 0.55, 8), composeLocal(uxPos, 2.45, -1.7))
       }
     }
     if (opts?.bollards) {
-      const yMat = new THREE.MeshStandardMaterial({ color: 0xf7c600 })
       for (let bx = -w * 0.45; bx <= w * 0.45; bx += 2.2) {
-        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.65, 6), darkSteel); b.position.set(bx, 0.02, -1.0); g.add(b)
-        const r = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.12, 6), yMat); r.position.set(bx, 0.72, -1.0); g.add(r)
+        addStorePropGeo(darkSteel, new THREE.CylinderGeometry(0.08, 0.09, 1.65, 6), composeLocal(bx, 0.02, -1.0))
+        addStorePropGeo(storeYellowMat, new THREE.CylinderGeometry(0.085, 0.085, 0.12, 6), composeLocal(bx, 0.72, -1.0))
       }
     }
     if (opts?.greenFence) {
       for (let fx = -w * 0.46; fx <= w * 0.46; fx += 0.9) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.45, 0.12), greenFenceMat); bar.position.set(fx, 0.42, -1.35); g.add(bar)
+        addStorePropGeo(greenFenceMat, new THREE.BoxGeometry(0.12, 2.45, 0.12), composeLocal(fx, 0.42, -1.35))
       }
     }
     if (opts?.metalFence) {
-      const sheet = new THREE.Mesh(new THREE.BoxGeometry(w, 3.6, 0.2), fenceGreyMat); sheet.position.set(0, 1.0, -0.3); g.add(sheet)
+      addStorePropGeo(fenceGreyMat, new THREE.BoxGeometry(w, 3.6, 0.2), composeLocal(0, 1.0, -0.3))
     }
   }
 
@@ -818,6 +923,49 @@ function buildArcosCorridorProps(
   addStore(958, -18.4, Math.PI, 24, 7.4, 9.5, 0x1b4731, selvaTex, { awningColor: 0x8b261d, greenFence: true, bollards: true }) // Selva Taurina Los Arcos
   addStore(1020, -18.5, Math.PI, 28, 6.4, 8.5, 0xd8d3cb)
   addStore(1095, -18.6, Math.PI, 26, 5.8, 8.0, 0xe5d6c3)
+
+  // Flush batched corridor store walls, skirts, roofs, and shared props into ~10 draw calls
+  if (storeWallGeos.length > 0) {
+    const merged = mergeGeometries(storeWallGeos, false)
+    for (const g of storeWallGeos) g.dispose()
+    if (merged) {
+      merged.computeBoundingSphere()
+      const m = new THREE.Mesh(merged, storeWallBatchMat)
+      m.castShadow = true
+      m.receiveShadow = true
+      group.add(m)
+    }
+  }
+  if (storeSkirtGeos.length > 0) {
+    const merged = mergeGeometries(storeSkirtGeos, false)
+    for (const g of storeSkirtGeos) g.dispose()
+    if (merged) {
+      merged.computeBoundingSphere()
+      const m = new THREE.Mesh(merged, storeWallBatchMat)
+      m.castShadow = false
+      m.receiveShadow = true
+      group.add(m)
+    }
+  }
+  if (storeRoofGeos.length > 0) {
+    const merged = mergeGeometries(storeRoofGeos, false)
+    for (const g of storeRoofGeos) g.dispose()
+    if (merged) {
+      merged.computeBoundingSphere()
+      const m = new THREE.Mesh(merged, storeRoofMat)
+      m.castShadow = false
+      m.receiveShadow = true
+      group.add(m)
+    }
+  }
+  for (const b of storePropBuckets.values()) {
+    const merged = mergeGeometries(b.geos, false)
+    for (const g of b.geos) g.dispose()
+    if (merged) {
+      merged.computeBoundingSphere()
+      group.add(new THREE.Mesh(merged, b.mat))
+    }
+  }
 
   // --- 3. QROBÚS BUS STOP SHELTERS + ILLUMINATED ELECTORAL/CIVIC MUPIs ---
   const mupiTextures = [
@@ -1572,6 +1720,7 @@ export function createLivingWorld(
   // --- REAL-TIME UPDATE ---
   const trafficGroundY = (trench: boolean | undefined, x: number, z: number) =>
     trench ? bqTrafficElevation(x, z) + sampleY(x, z) : sampleY(x, z)
+  let lastLightingMode: TimeOfDay | null = null
 
   const update: LivingWorld['update'] = (dt, timeSec, playerX, playerZ, timeOfDay) => {
     const isNight = timeOfDay === 'night'
@@ -1584,34 +1733,46 @@ export function createLivingWorld(
     const routeVal = isNight ? 1.8 : isSunset ? 1.25 : isGolden ? 0.92 : 0.6
     const xmasBase = isNight ? 2.1 : isSunset ? 1.35 : isGolden ? 0.85 : 0.4
 
-    // Update Distrito Alameda GLB + annex emissive materials cleanly once per frame
-    const gmWinVal = isNight ? 1.45 : isSunset ? 0.85 : isGolden ? 0.38 : 0.12
-    const gmSignVal = isNight ? 1.6 : isSunset ? 0.95 : isGolden ? 0.52 : 0.25
-    const gmLampVal = isNight ? 2.2 : isSunset ? 1.2 : isGolden ? 0.68 : 0.15
-    const stGlowVal = isNight ? 1.4 : isSunset ? 0.85 : isGolden ? 0.36 : 0.12
-    const stLightVal = isNight ? 2.8 : isSunset ? 1.6 : isGolden ? 0.78 : 0.2
-    for (const m of gmHandle.windowGlowMats) m.emissiveIntensity = gmWinVal
-    for (const m of gmHandle.signMats) m.emissiveIntensity = gmSignVal
-    for (const m of gmHandle.lampGlowMats) m.emissiveIntensity = gmLampVal
-    for (const m of gmHandle.domeLampMats) m.emissiveIntensity = gmLampVal
-    for (const m of gmHandle.domeWindowMats) m.emissiveIntensity = gmWinVal
-    for (const m of gmHandle.domeSignMats) m.emissiveIntensity = gmSignVal
-    for (const m of gmHandle.stadiumGlowMats) m.emissiveIntensity = stGlowVal
-    for (const m of gmHandle.stadiumLightMats) m.emissiveIntensity = stLightVal
-    for (const m of gmHandle.annexGlowMats) m.emissiveIntensity = gmWinVal
+    const modeChanged = timeOfDay !== lastLightingMode
+    if (modeChanged) {
+      lastLightingMode = timeOfDay
+      // Update Distrito Alameda GLB + annex emissive materials only when timeOfDay changes
+      const gmWinVal = isNight ? 1.45 : isSunset ? 0.85 : isGolden ? 0.38 : 0.12
+      const gmSignVal = isNight ? 1.6 : isSunset ? 0.95 : isGolden ? 0.52 : 0.25
+      const gmLampVal = isNight ? 2.2 : isSunset ? 1.2 : isGolden ? 0.68 : 0.15
+      const stGlowVal = isNight ? 1.4 : isSunset ? 0.85 : isGolden ? 0.36 : 0.12
+      const stLightVal = isNight ? 2.8 : isSunset ? 1.6 : isGolden ? 0.78 : 0.2
+      for (const m of gmHandle.windowGlowMats) m.emissiveIntensity = gmWinVal
+      for (const m of gmHandle.signMats) m.emissiveIntensity = gmSignVal
+      for (const m of gmHandle.lampGlowMats) m.emissiveIntensity = gmLampVal
+      for (const m of gmHandle.domeLampMats) m.emissiveIntensity = gmLampVal
+      for (const m of gmHandle.domeWindowMats) m.emissiveIntensity = gmWinVal
+      for (const m of gmHandle.domeSignMats) m.emissiveIntensity = gmSignVal
+      for (const m of gmHandle.stadiumGlowMats) m.emissiveIntensity = stGlowVal
+      for (const m of gmHandle.stadiumLightMats) m.emissiveIntensity = stLightVal
+      for (const m of gmHandle.annexGlowMats) m.emissiveIntensity = gmWinVal
 
-    // Update shared GLB livery emissive pools once per frame (zero per-agent state churn)
-    for (const pool of liveryPools) {
-      for (const m of pool.headlights) m.emissiveIntensity = hlVal
-      for (const m of pool.taillights) m.emissiveIntensity = tlVal
-      for (const m of pool.taxiSigns) m.emissiveIntensity = taxiSignVal
-      for (const m of pool.amberLights) m.emissiveIntensity = amberVal
-      for (const m of pool.routeSigns) m.emissiveIntensity = routeVal
-      for (let xi = 0; xi < pool.xmasLights.length; xi++) {
-        const twinkle = isNight || isSunset || isGolden
-          ? 0.78 + 0.34 * Math.sin(timeSec * 4.2 + xi * 1.65)
-          : 1.0
-        pool.xmasLights[xi].emissiveIntensity = xmasBase * twinkle
+      for (const pool of liveryPools) {
+        for (const m of pool.headlights) m.emissiveIntensity = hlVal
+        for (const m of pool.taillights) m.emissiveIntensity = tlVal
+        for (const m of pool.taxiSigns) m.emissiveIntensity = taxiSignVal
+        for (const m of pool.amberLights) m.emissiveIntensity = amberVal
+        for (const m of pool.routeSigns) m.emissiveIntensity = routeVal
+        if (timeOfDay === 'day') {
+          for (let xi = 0; xi < pool.xmasLights.length; xi++) {
+            pool.xmasLights[xi].emissiveIntensity = xmasBase
+          }
+        }
+      }
+    }
+
+    // Keep Christmas twinkle live outside daytime
+    if (timeOfDay !== 'day') {
+      for (const pool of liveryPools) {
+        for (let xi = 0; xi < pool.xmasLights.length; xi++) {
+          const twinkle = 0.78 + 0.34 * Math.sin(timeSec * 4.2 + xi * 1.65)
+          pool.xmasLights[xi].emissiveIntensity = xmasBase * twinkle
+        }
       }
     }
 
