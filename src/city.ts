@@ -723,6 +723,8 @@ function buildBuildingsMeshes(
     t: string
     satHex: string | null
     skipRoadCheck: boolean
+    /** Index into data.buildings for OSM entries (exact hero-host suppression). */
+    srcIdx?: number
   }
 
   const entries: BuildEntry[] = []
@@ -748,7 +750,8 @@ function buildBuildingsMeshes(
       h: b.h,
       t: b.t,
       satHex: roofColors && bIdx < roofColors.length ? roofColors[bIdx] : null,
-      skipRoadCheck: false
+      skipRoadCheck: false,
+      srcIdx: bIdx
     })
   }
 
@@ -804,6 +807,8 @@ function buildBuildingsMeshes(
       if (Math.hypot(cx - -476.0, cz - 605.0) < 26) continue // Real Alameda -> b[55]
       if (Math.hypot(cx - -56.0, cz - 636.0) < 26) continue // Porcelanite -> b[79]
       if (Math.hypot(cx - -516.0, cz - 522.0) < 18) continue // La Michoacana -> b[50]
+      // Templo de la Cruz Blender hero (buildLandmarks) replaces its OSM boxes
+      if (entry.srcIdx === 821 || entry.srcIdx === 822) continue
       // Exclude raw duplicate OSM boxes inside Distrito Alameda superblock (replaced by real Blender GLBs + annex)
       {
         const daCos = Math.cos(0.362)
@@ -2454,8 +2459,25 @@ function buildHistoricLandmarks(
     group.add(ch)
   }
 
-  // 1. Templo y Convento de la Santa Cruz
-  addChurch(lm.cruz[0] + 18, lm.cruz[1] - 4, { naveW: 15, naveL: 30, towerH: 22, domeColor: tileDomeMat, rot: 0.25 })
+  // 1. Templo y Convento de la Santa Cruz — Blender hero on its real OSM
+  // footprint (b[821] temple + b[822] convent wing, suppressed above by index;
+  // scripts/blender/build_templo_cruz.py). Explicitly commissioned hero,
+  // rule #7 exception. Procedural church kept only as load fallback.
+  const cruzHero = new THREE.Group()
+  cruzHero.position.set(158.5, sampleY(158.5, -28.5), -28.5)
+  cruzHero.rotation.y = 0.16
+  void loadPs1Glb('./models/templo_cruz.glb', { cloneMaterials: false })
+    .then((loaded) => {
+      cruzHero.add(loaded.scene)
+    })
+    .catch(() => {
+      addChurch(lm.cruz[0] + 18, lm.cruz[1] - 4, { naveW: 15, naveL: 30, towerH: 22, domeColor: tileDomeMat, rot: 0.25 })
+    })
+  group.add(cruzHero)
+  addCircleCollider(142, -22, 15)
+  addCircleCollider(163, -25, 16)
+  addCircleCollider(182, -27, 12)
+  addCircleCollider(155, -39, 14)
 
   // 2. Templo de San Francisco (next to Jardín Zenea)
   addChurch(lm.jardin_zenea[0] + 38, lm.jardin_zenea[1] + 22, { naveW: 15, naveL: 28, towerH: 26, domeColor: blueTileMat, rot: -0.15 })
