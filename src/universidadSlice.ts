@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { SurfaceMode, TimeOfDay, Vec2 } from './types'
 import {
   cloneDualTexture,
@@ -95,7 +96,7 @@ export interface UniversidadSliceHelpers {
 export interface UniversidadSliceWorld {
   group: THREE.Group
   ready: Promise<void>
-  update: (timeSec: number, timeOfDay: TimeOfDay) => void
+  update: (timeSec: number, timeOfDay: TimeOfDay, focusX?: number, focusZ?: number) => void
   setSurfaceMode: (mode: SurfaceMode) => void
   setWetness: (w: number) => void
 }
@@ -1052,6 +1053,71 @@ export function buildUniversidadSlice(
     side: THREE.DoubleSide
   })
 
+  // Chunked static mesh batcher (~420 individual static meshes -> ~45 culled merged draw calls!)
+  const CHUNK_M = 500
+  interface BatchBucket {
+    mat: THREE.Material
+    castShadow: boolean
+    receiveShadow: boolean
+    noPs1Snap: boolean
+    geos: THREE.BufferGeometry[]
+  }
+  const batchBuckets = new Map<string, BatchBucket>()
+  const normalizeGeo = (src: THREE.BufferGeometry): THREE.BufferGeometry => {
+    const g = src.index ? src.toNonIndexed() : src.clone()
+    if (!g.getAttribute('normal')) g.computeVertexNormals()
+    if (!g.getAttribute('uv')) {
+      const cnt = g.getAttribute('position').count
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2))
+    }
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k)
+    }
+    return g
+  }
+  const addStaticGeo = (
+    chunkX: number,
+    matKey: string,
+    mat: THREE.Material,
+    srcGeo: THREE.BufferGeometry,
+    opts?: { matrix?: THREE.Matrix4; castShadow?: boolean; receiveShadow?: boolean; noPs1Snap?: boolean }
+  ) => {
+    const cast = Boolean(opts?.castShadow)
+    const recv = opts?.receiveShadow !== false
+    const noSnap = opts?.noPs1Snap !== false
+    const ch = Math.floor(chunkX / CHUNK_M)
+    const key = `${ch}|${matKey}|${cast ? 1 : 0}|${recv ? 1 : 0}|${noSnap ? 1 : 0}`
+    let bucket = batchBuckets.get(key)
+    if (!bucket) {
+      bucket = { mat, castShadow: cast, receiveShadow: recv, noPs1Snap: noSnap, geos: [] }
+      batchBuckets.set(key, bucket)
+    }
+    const g = normalizeGeo(srcGeo)
+    if (opts?.matrix) g.applyMatrix4(opts.matrix)
+    bucket.geos.push(g)
+  }
+  const flushStaticBatch = () => {
+    for (const b of batchBuckets.values()) {
+      if (b.geos.length === 0) continue
+      const merged = mergeGeometries(b.geos, false)
+      for (const g of b.geos) g.dispose()
+      if (!merged) continue
+      merged.computeBoundingBox()
+      merged.computeBoundingSphere()
+      const m = new THREE.Mesh(merged, b.mat)
+      m.castShadow = b.castShadow
+      m.receiveShadow = b.receiveShadow
+      if (b.noPs1Snap) m.userData.noPs1Snap = true
+      group.add(m)
+    }
+    batchBuckets.clear()
+  }
+  const tmpM = new THREE.Matrix4()
+  const tmpPos = new THREE.Vector3()
+  const tmpQuat = new THREE.Quaternion()
+  const tmpEuler = new THREE.Euler()
+  const unitScale = new THREE.Vector3(1, 1, 1)
+
   // ---------------- 1. Sunken Stone-Walled Río Querétaro (2.6 km) ----------------
   const riv = data.riverPts
   const wHalf = cs.waterHalfW
@@ -1102,32 +1168,48 @@ export function buildUniversidadSlice(
     const L = Math.hypot(dx, dz) || 1
     const cx = p0[0] + (dx / L) * 1.4
     const cz = p0[1] + (dz / L) * 1.4
-    const cap = new THREE.Mesh(new THREE.PlaneGeometry(tHalf * 2.15, Math.abs(floorY) + 0.6), headwallMat)
-    cap.position.set(cx, sampleY(cx, cz) + floorY * 0.5, cz)
-    cap.rotation.y = Math.atan2(dx, dz)
-    group.add(cap)
+    const capGeo = new THREE.PlaneGeometry(tHalf * 2.15, Math.abs(floorY) + 0.6)
+    tmpEuler.set(0, Math.atan2(dx, dz), 0)
+    tmpQuat.setFromEuler(tmpEuler)
+    tmpPos.set(cx, sampleY(cx, cz) + floorY * 0.5, cz)
+    tmpM.compose(tmpPos, tmpQuat, unitScale)
+    addStaticGeo(cx, 'headwall', headwallMat, capGeo, { matrix: tmpM, receiveShadow: false, noPs1Snap: false })
+    capGeo.dispose()
   }
 
-  // East end: Blvd. Bernardo Quintana arched stone culvert portal (`x ≈ +910.9`)
+  // East end: Blvd. Bernardo Quintana arched stone culvert portal (`x ≈ +910.9`) batched into StaticBatcher!
   if (data.bqCulvert) {
     const bc = data.bqCulvert
     const gy = sampleY(bc.x, bc.z)
-    const portal = new THREE.Group()
-    portal.position.set(bc.x, gy, bc.z)
-    // Local +Z points into tunnel (east along river dirX, dirZ)
-    portal.rotation.y = Math.atan2(bc.dirX, bc.dirZ)
+    const portalMat4 = new THREE.Matrix4()
+    tmpEuler.set(0, Math.atan2(bc.dirX, bc.dirZ), 0)
+    tmpQuat.setFromEuler(tmpEuler)
+    tmpPos.set(bc.x, gy, bc.z)
+    portalMat4.compose(tmpPos, tmpQuat, unitScale)
+
+    const addPortalPart = (
+      matKey: string,
+      mat: THREE.Material,
+      geo: THREE.BufferGeometry,
+      lx: number, ly: number, lz: number,
+      castShadow = false
+    ) => {
+      const lm = new THREE.Matrix4().makeTranslation(lx, ly, lz)
+      tmpM.multiplyMatrices(portalMat4, lm)
+      addStaticGeo(bc.x, matKey, mat, geo, { matrix: tmpM, castShadow, receiveShadow: true, noPs1Snap: false })
+      geo.dispose()
+    }
 
     const outerW = bc.width + 1.8
     const floorDepth = Math.abs(floorY)
     const archR = 2.65
-    const archSpringY = -2.35 // crown = -2.35 + 2.65 = +0.30, leaving 0.42m stone masonry above arch!
+    const archSpringY = -2.35
     const portalShape = new THREE.Shape()
     portalShape.moveTo(-outerW * 0.5, -floorDepth - 0.1)
     portalShape.lineTo(outerW * 0.5, -floorDepth - 0.1)
     portalShape.lineTo(outerW * 0.5, 0.72)
     portalShape.lineTo(-outerW * 0.5, 0.72)
     portalShape.closePath()
-
     const archHole = new THREE.Path()
     archHole.moveTo(-archR, -floorDepth - 0.15)
     archHole.lineTo(-archR, archSpringY)
@@ -1136,43 +1218,17 @@ export function buildUniversidadSlice(
     archHole.closePath()
     portalShape.holes.push(archHole)
 
-    const headGeo = new THREE.ExtrudeGeometry(portalShape, { depth: 1.35, bevelEnabled: false, curveSegments: 16 })
-    const headMesh = new THREE.Mesh(headGeo, archStoneMat)
-    headMesh.position.z = -0.75
-    headMesh.castShadow = true
-    headMesh.receiveShadow = true
-    portal.add(headMesh)
-
-    // Ochre coping cap + wrought-iron railing above culvert headwall
-    const capBar = new THREE.Mesh(new THREE.BoxGeometry(outerW + 0.25, 0.18, 1.55), ochreCapMat)
-    capBar.position.set(0, 0.81, -0.07)
-    capBar.castShadow = true
-    portal.add(capBar)
-
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(outerW, 0.06, 0.06), ironMat)
-    topRail.position.set(0, 1.48, -0.58)
-    portal.add(topRail)
+    addPortalPart('archStone', archStoneMat, new THREE.ExtrudeGeometry(portalShape, { depth: 1.35, bevelEnabled: false, curveSegments: 16 }), 0, 0, -0.75, true)
+    addPortalPart('ochre', ochreCapMat, new THREE.BoxGeometry(outerW + 0.25, 0.18, 1.55), 0, 0.81, -0.07, false)
+    addPortalPart('iron', ironMat, new THREE.BoxGeometry(outerW, 0.06, 0.06), 0, 1.48, -0.58)
     for (let px = -outerW * 0.45; px <= outerW * 0.46; px += 1.2) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.62, 6), ironMat)
-      post.position.set(px, 1.18, -0.58)
-      portal.add(post)
+      addPortalPart('iron', ironMat, new THREE.CylinderGeometry(0.03, 0.03, 0.62, 6), px, 1.18, -0.58)
     }
-
-    // Recessed dark tunnel void behind arch + iron security trash-rack grate
-    const tunnelVoid = new THREE.Mesh(new THREE.BoxGeometry(archR * 2.08, 3.6, 6.5), headwallMat)
-    tunnelVoid.position.set(0, -1.35, 2.95)
-    portal.add(tunnelVoid)
-
+    addPortalPart('headwall', headwallMat, new THREE.BoxGeometry(archR * 2.08, 3.6, 6.5), 0, -1.35, 2.95)
     for (let gx = -archR + 0.42; gx <= archR - 0.42; gx += 0.62) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, floorDepth + 0.35, 5), ironMat)
-      bar.position.set(gx, -floorDepth * 0.5 - 0.1, -0.25)
-      portal.add(bar)
+      addPortalPart('iron', ironMat, new THREE.CylinderGeometry(0.035, 0.035, floorDepth + 0.35, 5), gx, -floorDepth * 0.5 - 0.1, -0.25)
     }
-    const grateCross = new THREE.Mesh(new THREE.BoxGeometry(archR * 1.92, 0.07, 0.07), ironMat)
-    grateCross.position.set(0, -1.95, -0.25)
-    portal.add(grateCross)
-
-    group.add(portal)
+    addPortalPart('iron', ironMat, new THREE.BoxGeometry(archR * 1.92, 0.07, 0.07), 0, -1.95, -0.25)
   }
 
   // Animated olive-green Río Querétaro water surface
@@ -1216,23 +1272,23 @@ export function buildUniversidadSlice(
   riprapInst.receiveShadow = true
   group.add(riprapInst)
 
-  // ---------------- 2. Linear Park Lawns & Concrete Paver Andadores ----------------
+  // ---------------- 2. Linear Park Lawns & Concrete Paver Andadores (batched) ----------------
   for (const pk of data.parkPolys) {
     const lawn = buildParkPolygonMesh(pk.pts, 0.06, sampleY, parkLawnMat, 7.0)
-    if (lawn) group.add(lawn)
+    if (lawn) {
+      const cx = pk.pts.reduce((s, p) => s + p[0], 0) / pk.pts.length
+      addStaticGeo(cx, 'lawn', parkLawnMat, lawn.geometry)
+      lawn.geometry.dispose()
+    }
   }
   for (const fw of data.footways) {
     const hw = fw.width * 0.5
-    const mesh = new THREE.Mesh(
-      buildPolylineRibbonGeometry(fw.pts, -hw, hw, 0.105, 0.105, sampleY, 3.6, 0, fw.width / 3.6),
-      paverMat
-    )
-    mesh.receiveShadow = true
-    mesh.userData.noPs1Snap = true
-    group.add(mesh)
+    const g = buildPolylineRibbonGeometry(fw.pts, -hw, hw, 0.105, 0.105, sampleY, 3.6, 0, fw.width / 3.6)
+    addStaticGeo(fw.pts[Math.floor(fw.pts.length / 2)][0], 'paver', paverMat, g)
+    g.dispose()
   }
 
-  // ---------------- 3. Stone Parapet (pretil), Ochre Coping & Wrought-Iron Railings ----------------
+  // ---------------- 3. Stone Parapet (pretil), Ochre Coping & Wrought-Iron Railings (batched) ----------------
   const railPostGeo = new THREE.CylinderGeometry(0.028, 0.032, 0.68, 5)
   railPostGeo.translate(0, 0.34, 0)
   const balusterGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.52, 4)
@@ -1242,15 +1298,16 @@ export function buildUniversidadSlice(
 
   for (const pr of data.parapets) {
     if (pr.pts.length < 2) continue
-    const wall = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.21, -0.35, 0.62, sampleY, 3.4, 1.8), stoneWallMat)
-    wall.receiveShadow = true
-    wall.userData.noPs1Snap = true
-    const cap = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.25, 0.62, 0.76, sampleY, 4.0, 1.0), ochreCapMat)
-    cap.receiveShadow = true
-    cap.userData.noPs1Snap = true
-    const topRail = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.025, 1.38, 1.43, sampleY, 4.0, 1.0), ironMat)
-    const botRail = new THREE.Mesh(buildPolylineBoxGeometry(pr.pts, 0.022, 0.86, 0.90, sampleY, 4.0, 1.0), ironMat)
-    group.add(wall, cap, topRail, botRail)
+    const cx = pr.pts[Math.floor(pr.pts.length / 2)][0]
+    const wG = buildPolylineBoxGeometry(pr.pts, 0.21, -0.35, 0.62, sampleY, 3.4, 1.8)
+    const cG = buildPolylineBoxGeometry(pr.pts, 0.25, 0.62, 0.76, sampleY, 4.0, 1.0)
+    const tG = buildPolylineBoxGeometry(pr.pts, 0.025, 1.38, 1.43, sampleY, 4.0, 1.0)
+    const bG = buildPolylineBoxGeometry(pr.pts, 0.022, 0.86, 0.90, sampleY, 4.0, 1.0)
+    addStaticGeo(cx, 'stoneWall', stoneWallMat, wG)
+    addStaticGeo(cx, 'ochre', ochreCapMat, cG)
+    addStaticGeo(cx, 'iron', ironMat, tG, { receiveShadow: false, noPs1Snap: false })
+    addStaticGeo(cx, 'iron', ironMat, bG, { receiveShadow: false, noPs1Snap: false })
+    wG.dispose(); cG.dispose(); tG.dispose(); bG.dispose()
 
     const pcum = polylineCumLen(pr.pts)
     const plen = pcum[pcum.length - 1]
@@ -1280,16 +1337,13 @@ export function buildUniversidadSlice(
     group.add(roadMesh)
   }
 
-  // ---------------- 5. 2024–2026 Green Segregated Ciclovía & Yellow Planter Curb ----------------
+  // ---------------- 5. 2024–2026 Green Segregated Ciclovía & Yellow Planter Curb (batched) ----------------
   for (const cy of data.cycleways) {
     const hw = cy.width * 0.5
-    const mesh = new THREE.Mesh(
-      buildPolylineRibbonGeometry(cy.pts, -hw, hw, 0.148, 0.148, sampleY, 12.0, 0, 1),
-      cyclewayMat
-    )
-    mesh.receiveShadow = true
-    mesh.userData.noPs1Snap = true
-    group.add(mesh)
+    const cx = cy.pts[Math.floor(cy.pts.length / 2)][0]
+    const g = buildPolylineRibbonGeometry(cy.pts, -hw, hw, 0.148, 0.148, sampleY, 12.0, 0, 1)
+    addStaticGeo(cx, 'cycleway', cyclewayMat, g)
+    g.dispose()
 
     const norms = polylineNormals(cy.pts)
     const parkSide = cy.side === 'north' ? 1 : -1
@@ -1297,10 +1351,9 @@ export function buildUniversidadSlice(
       x + norms[i][0] * parkSide * (hw + 0.11),
       z + norms[i][1] * parkSide * (hw + 0.11)
     ])
-    const edgeCurb = new THREE.Mesh(buildPolylineBoxGeometry(edgePts, 0.11, 0.0, 0.21, sampleY, 5.0, 1.0), whiteCurbMat)
-    edgeCurb.receiveShadow = true
-    edgeCurb.userData.noPs1Snap = true
-    group.add(edgeCurb)
+    const cg = buildPolylineBoxGeometry(edgePts, 0.11, 0.0, 0.21, sampleY, 5.0, 1.0)
+    addStaticGeo(cx, 'whiteCurb', whiteCurbMat, cg)
+    cg.dispose()
   }
 
   // Sample ornamental grass tufts procedurally directly from planterCurbs (0 bytes in JSON!)
@@ -1312,13 +1365,12 @@ export function buildUniversidadSlice(
   }
   for (const pl of data.planterCurbs) {
     const hw = pl.width * 0.5
-    const planterBody = new THREE.Mesh(buildPolylineBoxGeometry(pl.pts, hw, 0.0, pl.height, sampleY, 4.5, 1.5), yellowPlanterMat)
-    planterBody.receiveShadow = true
-    planterBody.userData.noPs1Snap = true
-    const soil = new THREE.Mesh(buildPolylineRibbonGeometry(pl.pts, -(hw - 0.11), hw - 0.11, pl.height + 0.015, pl.height + 0.015, sampleY, 4.0, 0, 1), soilMat)
-    soil.receiveShadow = true
-    soil.userData.noPs1Snap = true
-    group.add(planterBody, soil)
+    const cx = pl.pts[Math.floor(pl.pts.length / 2)][0]
+    const pG = buildPolylineBoxGeometry(pl.pts, hw, 0.0, pl.height, sampleY, 4.5, 1.5)
+    const sG = buildPolylineRibbonGeometry(pl.pts, -(hw - 0.11), hw - 0.11, pl.height + 0.015, pl.height + 0.015, sampleY, 4.0, 0, 1)
+    addStaticGeo(cx, 'yellowPlanter', yellowPlanterMat, pG)
+    addStaticGeo(cx, 'soil', soilMat, sG)
+    pG.dispose(); sG.dispose()
 
     const pcum = polylineCumLen(pl.pts)
     const plen = pcum[pcum.length - 1]
@@ -1356,7 +1408,7 @@ export function buildUniversidadSlice(
   tuftInst.receiveShadow = true
   group.add(tuftInst)
 
-  // ---------------- 6. Arched Masonry Bridges (15 vehicular + 4 pedestrian) ----------------
+  // ---------------- 6. Arched Masonry Bridges (15 veh + 4 ped, batched per chunk!) ----------------
   const sharedArchShape = new THREE.Shape()
   {
     const archSpan = 9.0
@@ -1371,6 +1423,7 @@ export function buildUniversidadSlice(
   }
   const sharedArchGeo = new THREE.ExtrudeGeometry(sharedArchShape, { depth: 0.62, bevelEnabled: false, curveSegments: 12 })
   sharedArchGeo.translate(0, 0, -0.31)
+  const cwPlaneGeo = new THREE.PlaneGeometry(1, 2.4)
 
   for (const br of data.bridges) {
     const hw = br.width * 0.5
@@ -1381,31 +1434,30 @@ export function buildUniversidadSlice(
     const bcum = polylineCumLen(brPts)
     const blen = bcum[bcum.length - 1]
     if (blen < 1.0) continue
+    const brMidX = brPts[Math.floor(brPts.length / 2)][0]
 
-    const deck = new THREE.Mesh(
-      buildPolylineRibbonGeometry(brPts, -hw, hw, deckY, deckY, sampleY, isVeh ? 12.0 : 3.4, 0, isVeh ? 1 : br.width / 3.4),
-      isVeh ? bridgeRoadMat : paverMat
-    )
-    deck.receiveShadow = true
-    deck.userData.noPs1Snap = true
-    group.add(deck)
+    const deckGeo = buildPolylineRibbonGeometry(brPts, -hw, hw, deckY, deckY, sampleY, isVeh ? 12.0 : 3.4, 0, isVeh ? 1 : br.width / 3.4)
+    addStaticGeo(brMidX, isVeh ? 'bridgeRoad' : 'paver', isVeh ? bridgeRoadMat : paverMat, deckGeo)
+    deckGeo.dispose()
 
     const norms = polylineNormals(brPts)
     for (const sgn of [-1, 1]) {
       if (sw > 0.1) {
         const swPts: Vec2[] = brPts.map(([x, z], i) => [x + norms[i][0] * sgn * (hw + sw * 0.5), z + norms[i][1] * sgn * (hw + sw * 0.5)])
-        const swMesh = new THREE.Mesh(buildPolylineBoxGeometry(swPts, sw * 0.5, -0.55, deckY + 0.14, sampleY, 3.6, 1.8), paverMat)
-        swMesh.receiveShadow = true
-        swMesh.userData.noPs1Snap = true
-        group.add(swMesh)
+        const swG = buildPolylineBoxGeometry(swPts, sw * 0.5, -0.55, deckY + 0.14, sampleY, 3.6, 1.8)
+        addStaticGeo(brMidX, 'paver', paverMat, swG)
+        swG.dispose()
       }
 
       const sideOff = hw + Math.max(0, sw - 0.16)
       const sidePts: Vec2[] = brPts.map(([x, z], i) => [x + norms[i][0] * sgn * sideOff, z + norms[i][1] * sgn * sideOff])
-      const brParapet = new THREE.Mesh(buildPolylineBoxGeometry(sidePts, 0.17, -0.45, deckY + 0.50, sampleY, 3.5, 1.6), stoneWallMat)
-      const brCap = new THREE.Mesh(buildPolylineBoxGeometry(sidePts, 0.21, deckY + 0.50, deckY + 0.62, sampleY, 3.8, 1.0), ochreCapMat)
-      const brRail = new THREE.Mesh(buildPolylineBoxGeometry(sidePts, 0.026, deckY + 1.16, deckY + 1.22, sampleY, 3.8, 1.0), ironMat)
-      group.add(brParapet, brCap, brRail)
+      const bpG = buildPolylineBoxGeometry(sidePts, 0.17, -0.45, deckY + 0.50, sampleY, 3.5, 1.6)
+      const bcG = buildPolylineBoxGeometry(sidePts, 0.21, deckY + 0.50, deckY + 0.62, sampleY, 3.8, 1.0)
+      const brG = buildPolylineBoxGeometry(sidePts, 0.026, deckY + 1.16, deckY + 1.22, sampleY, 3.8, 1.0)
+      addStaticGeo(brMidX, 'stoneWall', stoneWallMat, bpG, { noPs1Snap: false })
+      addStaticGeo(brMidX, 'ochre', ochreCapMat, bcG, { noPs1Snap: false })
+      addStaticGeo(brMidX, 'iron', ironMat, brG, { receiveShadow: false, noPs1Snap: false })
+      bpG.dispose(); bcG.dispose(); brG.dispose()
 
       const sCum = polylineCumLen(sidePts)
       const sLen = sCum[sCum.length - 1]
@@ -1417,25 +1469,28 @@ export function buildUniversidadSlice(
       }
 
       const mid = samplePolylineAt(brPts, bcum, blen * 0.5)
-      const archMesh = new THREE.Mesh(sharedArchGeo, archStoneMat)
-      archMesh.position.set(mid.x + (-mid.tz * sgn) * sideOff, sampleY(mid.x, mid.z) + 0.05, mid.z + (mid.tx * sgn) * sideOff)
-      archMesh.rotation.y = Math.atan2(-mid.tz, mid.tx)
-      archMesh.receiveShadow = true
-      group.add(archMesh)
+      tmpEuler.set(0, Math.atan2(-mid.tz, mid.tx), 0)
+      tmpQuat.setFromEuler(tmpEuler)
+      tmpPos.set(mid.x + (-mid.tz * sgn) * sideOff, sampleY(mid.x, mid.z) + 0.05, mid.z + (mid.tx * sgn) * sideOff)
+      tmpM.compose(tmpPos, tmpQuat, unitScale)
+      addStaticGeo(brMidX, 'archStone', archStoneMat, sharedArchGeo, { matrix: tmpM, noPs1Snap: false })
     }
 
     if (isVeh && blen > 10.0) {
       for (const endD of [3.2, blen - 3.2]) {
         const s = samplePolylineAt(brPts, bcum, endD)
-        const cw = new THREE.Mesh(new THREE.PlaneGeometry(br.width - 0.5, 2.4), crosswalkMat)
-        cw.rotation.x = -Math.PI / 2
-        cw.rotation.z = -Math.atan2(s.tx, s.tz)
-        cw.position.set(s.x, sampleY(s.x, s.z) + deckY + 0.018, s.z)
-        cw.userData.noPs1Snap = true
-        group.add(cw)
+        tmpEuler.set(-Math.PI / 2, 0, -Math.atan2(s.tx, s.tz), 'XYZ')
+        tmpQuat.setFromEuler(tmpEuler)
+        tmpPos.set(s.x, sampleY(s.x, s.z) + deckY + 0.018, s.z)
+        const sc = new THREE.Vector3(br.width - 0.5, 1, 1)
+        tmpM.compose(tmpPos, tmpQuat, sc)
+        addStaticGeo(brMidX, 'crosswalk', crosswalkMat, cwPlaneGeo, { matrix: tmpM })
       }
     }
   }
+  sharedArchGeo.dispose()
+  cwPlaneGeo.dispose()
+  flushStaticBatch()
 
   const postInst = new THREE.InstancedMesh(railPostGeo, ironMat, railPosts.length)
   railPosts.forEach((m, i) => postInst.setMatrixAt(i, m))
@@ -1494,7 +1549,7 @@ export function buildUniversidadSlice(
   haloInst.userData.noPs1Snap = true
   group.add(haloInst)
 
-  // ---------------- 9. Light-Limited PointLights (max 9 key landmark pools!) ----------------
+  // ---------------- 9. Fixed 3-PointLight Pool (relocates toward nearest key landmarks!) ----------------
   const keyCoords: [number, number][] = [
     [-1482, -455], // Ezequiel Montes park
     [-1408, -514], // Melchor Ocampo bridge
@@ -1506,12 +1561,36 @@ export function buildUniversidadSlice(
     [427, -865],   // Mariano Arista
     [906, -826]    // Blvd. Bernardo Quintana culvert portal
   ]
+  const keyAnchorYs = keyCoords.map(([lx, lz]) => sampleY(lx, lz) + 5.2)
   const lampLights: THREE.PointLight[] = []
-  for (const [lx, lz] of keyCoords) {
+  const defaultIdx = [0, 4, 8]
+  for (const idx of defaultIdx) {
     const pt = new THREE.PointLight(0xffbe66, 0, 42, 1.6)
-    pt.position.set(lx, sampleY(lx, lz) + 5.2, lz)
+    pt.position.set(keyCoords[idx][0], keyAnchorYs[idx], keyCoords[idx][1])
     group.add(pt)
     lampLights.push(pt)
+  }
+  let lastLightFocusX = Infinity
+  let lastLightFocusZ = Infinity
+  const relocateLights = (fx: number, fz: number) => {
+    if (Math.hypot(fx - lastLightFocusX, fz - lastLightFocusZ) < 12) return
+    lastLightFocusX = fx
+    lastLightFocusZ = fz
+    let i0 = -1, i1 = -1, i2 = -1
+    let d0 = Infinity, d1 = Infinity, d2 = Infinity
+    for (let i = 0; i < keyCoords.length; i++) {
+      const dx = keyCoords[i][0] - fx
+      const dz = keyCoords[i][1] - fz
+      const d = dx * dx + dz * dz
+      if (d < d0) { d2 = d1; i2 = i1; d1 = d0; i1 = i0; d0 = d; i0 = i }
+      else if (d < d1) { d2 = d1; i2 = i1; d1 = d; i1 = i }
+      else if (d < d2) { d2 = d; i2 = i }
+    }
+    const chosen = [i0, i1, i2]
+    for (let p = 0; p < lampLights.length; p++) {
+      const ci = chosen[p]
+      if (ci >= 0) lampLights[p].position.set(keyCoords[ci][0], keyAnchorYs[ci], keyCoords[ci][1])
+    }
   }
 
   // ---------------- 10. Instanced GLB Prototypes + Puente de los Enamorados Hero ----------------
@@ -1707,13 +1786,16 @@ export function buildUniversidadSlice(
     if (lastMood) applyMood(lastMood)
   })()
 
-  // ---------------- 11. Animated update(timeSec, timeOfDay) ----------------
-  const update = (timeSec: number, timeOfDay: TimeOfDay) => {
+  // ---------------- 11. Animated update(timeSec, timeOfDay, focusX?, focusZ?) ----------------
+  const update = (timeSec: number, timeOfDay: TimeOfDay, focusX?: number, focusZ?: number) => {
     waterNormalA.offset.set(timeSec * 0.025, -timeSec * 0.055)
     grassWindUniform.value = timeSec
     if (timeOfDay !== lastMood) {
       lastMood = timeOfDay
       applyMood(timeOfDay)
+    }
+    if (focusX !== undefined && focusZ !== undefined) {
+      relocateLights(focusX, focusZ)
     }
   }
 

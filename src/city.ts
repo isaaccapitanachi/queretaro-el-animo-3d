@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { CityData, SurfaceMode, UrbanLabPilotData, Vec2 } from './types'
 import {
   bqLoc,
@@ -58,6 +59,7 @@ export interface CityWorld {
   aqueductLights: THREE.PointLight[]
   setSurfaceMode: (mode: SurfaceMode) => void
   setWetness: (w: number) => void
+  updateLights: (focusX: number, focusZ: number) => void
   resolveCollision: (x: number, z: number, radius: number) => { x: number; z: number; hit: boolean; hitBoundary: boolean }
   getNearestDistrict: (x: number, z: number) => string
   getStreetAt: (x: number, z: number) => string
@@ -530,6 +532,38 @@ const QUERETARO_PALETTE = [
   new THREE.Color('#d7b590')  // piedra arena cálida
 ]
 
+function normalizeForMerge(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src.clone()
+  if (!g.getAttribute('normal')) g.computeVertexNormals()
+  if (!g.getAttribute('uv')) {
+    const count = g.getAttribute('position').count
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2))
+  }
+  for (const key of Object.keys(g.attributes)) {
+    if (key !== 'position' && key !== 'normal' && key !== 'uv') {
+      g.deleteAttribute(key)
+    }
+  }
+  return g
+}
+
+function makeSoftAmberHaloTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 64
+  c.height = 64
+  const ctx = c.getContext('2d')!
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30)
+  grad.addColorStop(0.0, 'rgba(255,214,126,0.92)')
+  grad.addColorStop(0.35, 'rgba(255,172,62,0.44)')
+  grad.addColorStop(0.72, 'rgba(255,136,36,0.10)')
+  grad.addColorStop(1.0, 'rgba(255,112,20,0.0)')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 64, 64)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
 function buildBuildingsMeshes(
   data: CityData,
   colliders: ColliderShape[],
@@ -539,23 +573,29 @@ function buildBuildingsMeshes(
   urbanlabZenea?: UrbanLabPilotData,
   urbanlabPilots?: UrbanLabPilotData[]
 ): {
-  wallsMesh: THREE.Mesh
-  roofsMesh: THREE.Mesh
-  corniceMesh: THREE.Mesh
+  group: THREE.Group
   buildingMat: THREE.MeshStandardMaterial
 } {
-  const wallPos: number[] = []
-  const wallNorm: number[] = []
-  const wallUv: number[] = []
-  const wallCol: number[] = []
-
-  const roofPos: number[] = []
-  const roofNorm: number[] = []
-  const roofCol: number[] = []
-
-  const cornPos: number[] = []
-  const cornNorm: number[] = []
-  const cornCol: number[] = []
+  const CHUNK_SIZE = 400
+  interface ChunkArrays {
+    wallPos: number[]; wallNorm: number[]; wallUv: number[]; wallCol: number[]
+    roofPos: number[]; roofNorm: number[]; roofCol: number[]
+    cornPos: number[]; cornNorm: number[]; cornCol: number[]
+  }
+  const chunks = new Map<string, ChunkArrays>()
+  const getChunk = (x: number, z: number): ChunkArrays => {
+    const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`
+    let c = chunks.get(key)
+    if (!c) {
+      c = {
+        wallPos: [], wallNorm: [], wallUv: [], wallCol: [],
+        roofPos: [], roofNorm: [], roofCol: [],
+        cornPos: [], cornNorm: [], cornCol: []
+      }
+      chunks.set(key, c)
+    }
+    return c
+  }
 
   const roofBase = new THREE.Color('#c2684b')
   const tmpRoofCol = new THREE.Color()
@@ -837,6 +877,9 @@ function buildBuildingsMeshes(
     const cg = Math.min(1, corniceTone.g * cShade)
     const cb = Math.min(1, corniceTone.b * cShade)
 
+    const ch = getChunk(cx, cz)
+    const { wallPos, wallNorm, wallUv, wallCol, roofPos, roofNorm, roofCol, cornPos, cornNorm, cornCol } = ch
+
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i]
       const cPt = pts[(i + 1) % pts.length]
@@ -970,12 +1013,6 @@ function buildBuildingsMeshes(
     }
   }
 
-  const wallGeo = new THREE.BufferGeometry()
-  wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3))
-  wallGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wallNorm, 3))
-  wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUv, 2))
-  wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3))
-
   const buildingMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: facadeTex.map,
@@ -986,45 +1023,71 @@ function buildBuildingsMeshes(
     metalness: 0.03
   })
 
-  const wallsMesh = new THREE.Mesh(wallGeo, buildingMat)
-  wallsMesh.castShadow = true
-  wallsMesh.receiveShadow = true
-
-  const roofGeo = new THREE.BufferGeometry()
-  roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3))
-  roofGeo.setAttribute('normal', new THREE.Float32BufferAttribute(roofNorm, 3))
-  roofGeo.setAttribute('color', new THREE.Float32BufferAttribute(roofCol, 3))
-  const roofUv = new Float32Array((roofPos.length / 3) * 2)
-  for (let i = 0, j = 0; i < roofPos.length; i += 3, j += 2) {
-    roofUv[j] = roofPos[i] / 7.5
-    roofUv[j + 1] = roofPos[i + 2] / 7.5
-  }
-  roofGeo.setAttribute('uv', new THREE.BufferAttribute(roofUv, 2))
-
   const roofMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: getPs1RoofTexture(),
     roughness: 0.9,
     metalness: 0.02
   })
-  const roofsMesh = new THREE.Mesh(roofGeo, roofMat)
-  roofsMesh.receiveShadow = true
-
-  const cornGeo = new THREE.BufferGeometry()
-  cornGeo.setAttribute('position', new THREE.Float32BufferAttribute(cornPos, 3))
-  cornGeo.setAttribute('normal', new THREE.Float32BufferAttribute(cornNorm, 3))
-  cornGeo.setAttribute('color', new THREE.Float32BufferAttribute(cornCol, 3))
 
   const corniceMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.84,
     metalness: 0.02
   })
-  const corniceMesh = new THREE.Mesh(cornGeo, corniceMat)
-  corniceMesh.castShadow = true
-  corniceMesh.receiveShadow = true
 
-  return { wallsMesh, roofsMesh, corniceMesh, buildingMat }
+  const group = new THREE.Group()
+  group.name = 'buildings-chunked'
+
+  for (const ch of chunks.values()) {
+    if (ch.wallPos.length > 0) {
+      const wallGeo = new THREE.BufferGeometry()
+      wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(ch.wallPos, 3))
+      wallGeo.setAttribute('normal', new THREE.Float32BufferAttribute(ch.wallNorm, 3))
+      wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(ch.wallUv, 2))
+      wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(ch.wallCol, 3))
+      wallGeo.computeBoundingBox()
+      wallGeo.computeBoundingSphere()
+      const wallsMesh = new THREE.Mesh(wallGeo, buildingMat)
+      wallsMesh.castShadow = true
+      wallsMesh.receiveShadow = true
+      group.add(wallsMesh)
+    }
+
+    if (ch.roofPos.length > 0) {
+      const roofGeo = new THREE.BufferGeometry()
+      roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(ch.roofPos, 3))
+      roofGeo.setAttribute('normal', new THREE.Float32BufferAttribute(ch.roofNorm, 3))
+      roofGeo.setAttribute('color', new THREE.Float32BufferAttribute(ch.roofCol, 3))
+      const roofUv = new Float32Array((ch.roofPos.length / 3) * 2)
+      for (let i = 0, j = 0; i < ch.roofPos.length; i += 3, j += 2) {
+        roofUv[j] = ch.roofPos[i] / 7.5
+        roofUv[j + 1] = ch.roofPos[i + 2] / 7.5
+      }
+      roofGeo.setAttribute('uv', new THREE.BufferAttribute(roofUv, 2))
+      roofGeo.computeBoundingBox()
+      roofGeo.computeBoundingSphere()
+      const roofsMesh = new THREE.Mesh(roofGeo, roofMat)
+      roofsMesh.receiveShadow = true
+      roofsMesh.castShadow = false
+      group.add(roofsMesh)
+    }
+
+    if (ch.cornPos.length > 0) {
+      const cornGeo = new THREE.BufferGeometry()
+      cornGeo.setAttribute('position', new THREE.Float32BufferAttribute(ch.cornPos, 3))
+      cornGeo.setAttribute('normal', new THREE.Float32BufferAttribute(ch.cornNorm, 3))
+      cornGeo.setAttribute('color', new THREE.Float32BufferAttribute(ch.cornCol, 3))
+      cornGeo.computeBoundingBox()
+      cornGeo.computeBoundingSphere()
+      const corniceMesh = new THREE.Mesh(cornGeo, corniceMat)
+      corniceMesh.castShadow = false
+      corniceMesh.receiveShadow = true
+      group.add(corniceMesh)
+    }
+  }
+
+  return { group, buildingMat }
 }
 
 function buildRoadsMeshes(
@@ -1347,14 +1410,20 @@ function buildAcueducto(
   quoinTex: THREE.CanvasTexture,
   colliders: ColliderShape[],
   sampleY: (x: number, z: number) => number
-): { group: THREE.Group; glowMat: THREE.MeshStandardMaterial; lights: THREE.PointLight[] } {
+): {
+  group: THREE.Group
+  glowMat: THREE.MeshStandardMaterial
+  lights: THREE.PointLight[]
+  updateLights: (focusX: number, focusZ: number) => void
+} {
   const group = new THREE.Group()
   const line = data.landmarks.acueducto_line
   if (line.length < 2) {
     return {
       group,
       glowMat: new THREE.MeshStandardMaterial({ color: 0xffd27a }),
-      lights: []
+      lights: [],
+      updateLights: () => {}
     }
   }
 
@@ -1506,10 +1575,70 @@ function buildAcueducto(
     return res
   }
 
-  const lights: THREE.PointLight[] = []
+  const lightAnchors: { x: number; y: number; z: number }[] = []
   const bqPos = data.landmarks.bernardo_quintana_arcos
 
+  // Chunked Geometry Batcher: merges ~1,000 individual Acueducto meshes into ~28–32 culled meshes!
+  interface AqBucket {
+    mat: THREE.Material
+    castShadow: boolean
+    receiveShadow: boolean
+    geos: THREE.BufferGeometry[]
+  }
+  const aqBuckets = new Map<string, AqBucket>()
+  const pushAqGeo = (
+    chunkIdx: number,
+    matKey: string,
+    mat: THREE.Material,
+    castShadow: boolean,
+    receiveShadow: boolean,
+    srcGeo: THREE.BufferGeometry,
+    parentMat: THREE.Matrix4,
+    lx: number,
+    ly: number,
+    lz: number,
+    rotY = 0
+  ) => {
+    const key = `${chunkIdx}|${matKey}`
+    let b = aqBuckets.get(key)
+    if (!b) {
+      b = { mat, castShadow, receiveShadow, geos: [] }
+      aqBuckets.set(key, b)
+    }
+    const g = normalizeForMerge(srcGeo)
+    const lm = new THREE.Matrix4()
+    if (rotY !== 0) lm.makeRotationY(rotY)
+    lm.setPosition(lx, ly, lz)
+    const wm = new THREE.Matrix4().multiplyMatrices(parentMat, lm)
+    g.applyMatrix4(wm)
+    b.geos.push(g)
+  }
+
+  // Reusable shared geometries for piers & bays
+  const footingGeo = new THREE.BoxGeometry(pierLen + 0.5, 2.2, pierThick + 0.5)
+  const apronGeo = new THREE.CylinderGeometry(2.55, 3.65, 0.58, 4)
+  const baseCourseGeo = new THREE.BoxGeometry(pierLen + 0.16, 1.45, pierThick + 0.16)
+  const impostGeo = new THREE.BoxGeometry(pierLen + 0.32, 0.36, pierThick + 0.28)
+  const corniceGeo = new THREE.BoxGeometry(bayLen + 0.16, 0.42, pierThick + 0.34)
+  const channelGeo = new THREE.BoxGeometry(bayLen + 0.1, 0.92, pierThick - 0.35)
+  const medLenShared = clearSpan - 0.6
+  const medWShared = 5.4
+  const medCurbGeo = new THREE.BoxGeometry(medLenShared, 1.3, medWShared)
+  const medGrassGeo = new THREE.BoxGeometry(medLenShared - 0.55, 0.34, medWShared - 0.65)
+  const outerHedgeGeo = new THREE.BoxGeometry(4.4, 0.68, 2.8)
+  const innerHedgeGeo = new THREE.BoxGeometry(3.2, 0.95, 1.8)
+  const uplightBoxGeo = new THREE.BoxGeometry(0.42, 0.28, 0.42)
+  const glowBarGeo = new THREE.BoxGeometry(3.0, 0.22, pierThick - 0.35)
+  const pierQuat = new THREE.Quaternion()
+  const pierMat4 = new THREE.Matrix4()
+  const bayQuat = new THREE.Quaternion()
+  const bayMat4 = new THREE.Matrix4()
+  const yAxis = new THREE.Vector3(0, 1, 0)
+  const unitScale = new THREE.Vector3(1, 1, 1)
+  const tmpPos = new THREE.Vector3()
+
   for (let i = 0; i <= numArches; i++) {
+    const chunkIdx = Math.floor(i / 19)
     const dist = i * bayLen
     const pt = sampleAt(dist)
     const t = i / numArches
@@ -1520,36 +1649,18 @@ function buildAcueducto(
     const springYHere = Math.max(2.6, heightM - archRHere - 2.1)
 
     const pierBaseY = sampleY(pt.x, pt.z)
-    const pier = new THREE.Group()
-    pier.position.set(pt.x, pierBaseY, pt.z)
-    pier.rotation.y = -pt.angle
+    pierQuat.setFromAxisAngle(yAxis, -pt.angle)
+    tmpPos.set(pt.x, pierBaseY, pt.z)
+    pierMat4.compose(tmpPos, pierQuat, unitScale)
 
-    // Deep buried rubble footing skirt so sloped piers never float on hillsides
-    const footing = new THREE.Mesh(
-      new THREE.BoxGeometry(pierLen + 0.5, 2.2, pierThick + 0.5),
-      cobbleApronMat
-    )
-    footing.position.y = -1.05
-    pier.add(footing)
-
-    // Sloped cobblestone apron (empedrado inclinado) at pier base
-    const apron = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.55, 3.65, 0.58, 4),
-      cobbleApronMat
-    )
-    apron.rotation.y = Math.PI / 4
-    apron.position.y = 0.29
-    apron.receiveShadow = true
-    pier.add(apron)
+    // Deep buried rubble footing skirt & sloped cobblestone apron (no shadow cast needed for ground aprons)
+    pushAqGeo(chunkIdx, 'cobble', cobbleApronMat, false, true, footingGeo, pierMat4, 0, -1.05, 0)
+    pushAqGeo(chunkIdx, 'cobble', cobbleApronMat, false, true, apronGeo, pierMat4, 0, 0.29, 0, Math.PI / 4)
 
     // Red-cantera cut stone base course (zoclo de cantera)
-    const baseCourse = new THREE.Mesh(new THREE.BoxGeometry(pierLen + 0.16, 1.45, pierThick + 0.16), quoinCanteraMat)
-    baseCourse.position.y = 0.95
-    baseCourse.castShadow = true
-    baseCourse.receiveShadow = true
-    pier.add(baseCourse)
+    pushAqGeo(chunkIdx, 'quoin', quoinCanteraMat, true, true, baseCourseGeo, pierMat4, 0, 0.95, 0)
 
-    // Main volcanic rubble masonry pier shaft with aspect-correct UVs (no vertical stone stretching!)
+    // Main volcanic rubble masonry pier shaft with aspect-correct UVs
     const shaftH = heightM - 1.45
     const shaftGeo = new THREE.BoxGeometry(pierLen, shaftH, pierThick)
     const suvShaft = shaftGeo.attributes.uv
@@ -1557,13 +1668,10 @@ function buildAcueducto(
     for (let u = 0; u < suvShaft.count; u++) {
       suvShaft.setXY(u, suvShaft.getX(u) * 0.85, suvShaft.getY(u) * vRepeat)
     }
-    const shaft = new THREE.Mesh(shaftGeo, rubbleMat)
-    shaft.position.y = 1.45 + shaftH * 0.5
-    shaft.castShadow = true
-    shaft.receiveShadow = true
-    pier.add(shaft)
+    pushAqGeo(chunkIdx, 'rubble', rubbleMat, true, true, shaftGeo, pierMat4, 0, 1.45 + shaftH * 0.5, 0)
+    shaftGeo.dispose()
 
-    // Iconic red-pink cut cantera corner quoins (sillares esquineros) with proportional stone block courses!
+    // Iconic red-pink cut cantera corner quoins (sillares esquineros)
     const quoinW = 0.62
     const qGeo = new THREE.BoxGeometry(quoinW, shaftH, quoinW)
     const quv = qGeo.attributes.uv
@@ -1573,18 +1681,24 @@ function buildAcueducto(
     }
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const qEdge = new THREE.Mesh(qGeo, quoinCanteraMat)
-        qEdge.position.set(sx * (pierLen * 0.5 - quoinW * 0.42), 1.45 + shaftH * 0.5, sz * (pierThick * 0.5 - quoinW * 0.42))
-        pier.add(qEdge)
+        pushAqGeo(
+          chunkIdx,
+          'quoin',
+          quoinCanteraMat,
+          true,
+          true,
+          qGeo,
+          pierMat4,
+          sx * (pierLen * 0.5 - quoinW * 0.42),
+          1.45 + shaftH * 0.5,
+          sz * (pierThick * 0.5 - quoinW * 0.42)
+        )
       }
     }
+    qGeo.dispose()
 
-    // Subtle stone impost ledge at arch springline
-    const impost = new THREE.Mesh(new THREE.BoxGeometry(pierLen + 0.32, 0.36, pierThick + 0.28), quoinCanteraMat)
-    impost.position.y = springYHere
-    pier.add(impost)
-
-    group.add(pier)
+    // Stone impost ledge at arch springline
+    pushAqGeo(chunkIdx, 'quoin', quoinCanteraMat, true, true, impostGeo, pierMat4, 0, springYHere, 0)
 
     // Circular pier collider (clear around Bernardo Quintana)
     const distToBQ = Math.hypot(pt.x - bqPos[0], pt.z - bqPos[1])
@@ -1611,73 +1725,35 @@ function buildAcueducto(
       const archR = Math.min(archRadius, Math.max(2.9, Math.round(bayH) * 0.44))
       const springY = Math.max(2.6, bayH - archR - 2.1)
 
-      const bay = new THREE.Group()
       const midY = sampleY(mid.x, mid.z)
-      bay.position.set(mid.x, midY, mid.z)
-      bay.rotation.y = -mid.angle
+      bayQuat.setFromAxisAngle(yAxis, -mid.angle)
+      tmpPos.set(mid.x, midY, mid.z)
+      bayMat4.compose(tmpPos, bayQuat, unitScale)
 
       const geos = getBayGeos(bayH)
-      const spandrel = new THREE.Mesh(geos.spandrel, rubbleMat)
-      spandrel.position.y = springY
-      spandrel.castShadow = true
-      spandrel.receiveShadow = true
-      bay.add(spandrel)
-
-      // Crisp red-pink cantera arch voussoir ring (rosca)
-      const archRing = new THREE.Mesh(geos.ring, quoinCanteraMat)
-      archRing.position.y = springY
-      archRing.castShadow = true
-      archRing.receiveShadow = true
-      bay.add(archRing)
+      pushAqGeo(chunkIdx, 'rubble', rubbleMat, true, true, geos.spandrel, bayMat4, 0, springY, 0)
+      pushAqGeo(chunkIdx, 'quoin', quoinCanteraMat, true, true, geos.ring, bayMat4, 0, springY, 0)
 
       // Top stone cornice & continuous water channel (specus / caño)
       const topY = springY + archR + 2.35
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(bayLen + 0.16, 0.42, pierThick + 0.34), quoinCanteraMat)
-      cornice.position.y = topY + 0.2
-      cornice.castShadow = true
-      bay.add(cornice)
+      pushAqGeo(chunkIdx, 'quoin', quoinCanteraMat, true, true, corniceGeo, bayMat4, 0, topY + 0.2, 0)
+      pushAqGeo(chunkIdx, 'rubble', rubbleMat, true, true, channelGeo, bayMat4, 0, topY + 0.86, 0)
 
-      const channel = new THREE.Mesh(new THREE.BoxGeometry(bayLen + 0.1, 0.92, pierThick - 0.35), rubbleMat)
-      channel.position.y = topY + 0.86
-      bay.add(channel)
-
-      // REAL Calzada de los Arcos central median (camellón) + PHYSICAL COLLIDER on every non-crossing bay!
-      // Drivers CANNOT cheat across the lawn between opposite lanes — they must use real intersections & retornos!
+      // REAL Calzada de los Arcos central median (camellón) + PHYSICAL COLLIDER
       const isOpenCrossing = OPEN_CROSSING_BAYS.has(i) || Math.hypot(mid.x - bqPos[0], mid.z - bqPos[1]) < 38
       if (!isOpenCrossing && i >= 2 && i < numArches - 1) {
-        const medLen = clearSpan - 0.6
-        const medW = 5.4
+        const medLen = medLenShared
+        const medW = medWShared
 
-        // Raised basalt curb (with buried skirt on slopes) + lush manicured lawn
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(medLen, 1.3, medW), medianCurbMat)
-        curb.position.y = -0.35
-        curb.receiveShadow = true
-        bay.add(curb)
-
-        const grass = new THREE.Mesh(new THREE.BoxGeometry(medLen - 0.55, 0.34, medW - 0.65), medianGrassMat)
-        grass.position.y = 0.17
-        grass.receiveShadow = true
-        bay.add(grass)
-
-        // Iconic trimmed geometric square dark-green & lime-gold boxwood hedges (from Street View!)
-        const outerHedge = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.68, 2.8), hedgeGoldMat)
-        outerHedge.position.set(0, 0.55, 0)
-        outerHedge.castShadow = true
-        bay.add(outerHedge)
-
-        const innerHedge = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.95, 1.8), hedgeDarkMat)
-        innerHedge.position.set(0, 0.72, 0)
-        innerHedge.castShadow = true
-        bay.add(innerHedge)
-
-        // Ground architectural uplight boxes near piers
+        pushAqGeo(chunkIdx, 'medCurb', medianCurbMat, false, true, medCurbGeo, bayMat4, 0, -0.35, 0)
+        pushAqGeo(chunkIdx, 'medGrass', medianGrassMat, false, true, medGrassGeo, bayMat4, 0, 0.17, 0)
+        // Low boxwood hedges & uplight boxes do NOT cast shadows (big shadow-map savings!)
+        pushAqGeo(chunkIdx, 'hedgeGold', hedgeGoldMat, false, true, outerHedgeGeo, bayMat4, 0, 0.55, 0)
+        pushAqGeo(chunkIdx, 'hedgeDark', hedgeDarkMat, false, true, innerHedgeGeo, bayMat4, 0, 0.72, 0)
         for (const uxPos of [-clearSpan * 0.42, clearSpan * 0.42]) {
-          const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.42), medianCurbMat)
-          box.position.set(uxPos, 0.36, 1.45)
-          bay.add(box)
+          pushAqGeo(chunkIdx, 'medCurb', medianCurbMat, false, true, uplightBoxGeo, bayMat4, uxPos, 0.36, 1.45)
         }
 
-        // Exact rotated polygon collider for this curbed median bay (blocks cutting across lanes!)
         const hl = medLen * 0.5
         const hw = medW * 0.5
         const ca = Math.cos(mid.angle)
@@ -1701,24 +1777,110 @@ function buildAcueducto(
       }
 
       // Architectural warm night uplight strip on inner arch soffit
-      const glowBar = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.22, pierThick - 0.35), glowMat)
-      glowBar.position.set(0, springY + archR - 0.18, 0)
-      bay.add(glowBar)
+      pushAqGeo(chunkIdx, 'glow', glowMat, false, false, glowBarGeo, bayMat4, 0, springY + archR - 0.18, 0)
 
-      // Real dynamic golden PointLights along Los Arcos + Bernardo Quintana for dramatic night illumination
+      // Anchor positions for pooled PointLights + additive amber glow halos
       const nearBQ = Math.hypot(mid.x - bqPos[0], mid.z - bqPos[1]) < 28
-      if ((i % 7 === 3 || nearBQ) && lights.length < 11) {
-        const pl = new THREE.PointLight(0xffb54c, 0, 76, 1.35)
-        pl.position.set(mid.x, midY + Math.max(6.5, springY + archR * 0.45), mid.z)
-        group.add(pl)
-        lights.push(pl)
+      if ((i % 7 === 3 || nearBQ) && lightAnchors.length < 11) {
+        lightAnchors.push({ x: mid.x, y: midY + Math.max(6.5, springY + archR * 0.45), z: mid.z })
       }
-
-      group.add(bay)
     }
   }
 
-  return { group, glowMat, lights }
+  // Dispose temporary reusable source geometries
+  footingGeo.dispose(); apronGeo.dispose(); baseCourseGeo.dispose(); impostGeo.dispose()
+  corniceGeo.dispose(); channelGeo.dispose(); medCurbGeo.dispose(); medGrassGeo.dispose()
+  outerHedgeGeo.dispose(); innerHedgeGeo.dispose(); uplightBoxGeo.dispose(); glowBarGeo.dispose()
+
+  for (const b of aqBuckets.values()) {
+    if (b.geos.length === 0) continue
+    const merged = mergeGeometries(b.geos, false)
+    for (const g of b.geos) g.dispose()
+    if (!merged) continue
+    merged.computeBoundingBox()
+    merged.computeBoundingSphere()
+    const m = new THREE.Mesh(merged, b.mat)
+    m.castShadow = b.castShadow
+    m.receiveShadow = b.receiveShadow
+    group.add(m)
+  }
+
+  // Fixed pool of 3 golden PointLights relocated dynamically to the 3 nearest lit arches!
+  const lights: THREE.PointLight[] = []
+  const poolSize = Math.min(3, lightAnchors.length)
+  for (let p = 0; p < poolSize; p++) {
+    const pl = new THREE.PointLight(0xffb54c, 0, 76, 1.35)
+    pl.position.set(lightAnchors[p].x, lightAnchors[p].y, lightAnchors[p].z)
+    group.add(pl)
+    lights.push(pl)
+  }
+
+  // 1-draw-call additive amber glow halos across all 11 lit arch soffits
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: makeSoftAmberHaloTexture(),
+    color: 0xffc86a,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  })
+  const haloGeo = new THREE.PlaneGeometry(8.2, 8.2)
+  const haloInst = new THREE.InstancedMesh(haloGeo, haloMat, lightAnchors.length * 2)
+  const hDummy = new THREE.Object3D()
+  lightAnchors.forEach((a, idx) => {
+    hDummy.position.set(a.x, a.y, a.z)
+    hDummy.rotation.set(0, 0, 0)
+    hDummy.updateMatrix()
+    haloInst.setMatrixAt(idx * 2, hDummy.matrix)
+    hDummy.rotation.set(0, Math.PI * 0.5, 0)
+    hDummy.updateMatrix()
+    haloInst.setMatrixAt(idx * 2 + 1, hDummy.matrix)
+  })
+  haloInst.instanceMatrix.needsUpdate = true
+  haloInst.userData.noPs1Snap = true
+  group.add(haloInst)
+
+  let lastFocusX = Infinity
+  let lastFocusZ = Infinity
+  const updateLights = (focusX: number, focusZ: number) => {
+    const haloOp = Math.max(0, Math.min(0.68, (glowMat.emissiveIntensity - 0.1) * 0.42))
+    haloMat.opacity = haloOp
+    haloInst.visible = haloOp > 0.01
+
+    if (lightAnchors.length <= lights.length) return
+    if (Math.hypot(focusX - lastFocusX, focusZ - lastFocusZ) < 12) return
+    lastFocusX = focusX
+    lastFocusZ = focusZ
+
+    // Zero-allocation top-3 nearest anchor selection
+    let i0 = -1, i1 = -1, i2 = -1
+    let d0 = Infinity, d1 = Infinity, d2 = Infinity
+    for (let i = 0; i < lightAnchors.length; i++) {
+      const a = lightAnchors[i]
+      const d = (a.x - focusX) * (a.x - focusX) + (a.z - focusZ) * (a.z - focusZ)
+      if (d < d0) {
+        d2 = d1; i2 = i1
+        d1 = d0; i1 = i0
+        d0 = d; i0 = i
+      } else if (d < d1) {
+        d2 = d1; i2 = i1
+        d1 = d; i1 = i
+      } else if (d < d2) {
+        d2 = d; i2 = i
+      }
+    }
+    const chosen = [i0, i1, i2]
+    for (let p = 0; p < lights.length; p++) {
+      const idx = chosen[p]
+      if (idx >= 0) {
+        const a = lightAnchors[idx]
+        lights[p].position.set(a.x, a.y, a.z)
+      }
+    }
+  }
+
+  return { group, glowMat, lights, updateLights }
 }
 
 /**
@@ -2683,35 +2845,8 @@ function buildTreesAndLamps(
   })
   group.add(jacInst1, jacInst2, jacInst3)
 
-  // Iconic tall Querétaro Washingtonia Palm Trees with gracefully arched curved fronds!
-  const addPalm = (px: number, pz: number, h: number) => {
-    const palm = new THREE.Group()
-    palm.position.set(px, groundYForPoint(px, pz), pz)
-    const pTrunkMat = new THREE.MeshStandardMaterial({ color: 0x876f5a, roughness: 0.94 })
-    const pFrondMat = new THREE.MeshStandardMaterial({ color: 0x457d38, roughness: 0.82, side: THREE.DoubleSide })
-    const pTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.34, h, 8), pTrunkMat)
-    pTrunk.position.y = h * 0.5
-    pTrunk.castShadow = true
-    palm.add(pTrunk)
-    // Crown of 12 arched drooping curved fronds positioned right at the TOP of the palm trunk!
-    for (let f = 0; f < 12; f++) {
-      const fa = (f / 12) * Math.PI * 2
-      const droop = f % 2 === 0 ? 0.55 : 0.92
-      const curve = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(Math.sin(fa) * 1.75, 0.95, Math.cos(fa) * 1.75),
-        new THREE.Vector3(Math.sin(fa) * 3.1, -droop, Math.cos(fa) * 3.1)
-      )
-      const fGeo = new THREE.TubeGeometry(curve, 8, 0.14, 4, false)
-      fGeo.scale(1, 0.42, 1)
-      const frond = new THREE.Mesh(fGeo, pFrondMat)
-      frond.position.y = h
-      frond.castShadow = true
-      palm.add(frond)
-    }
-    group.add(palm)
-  }
-
+  // Iconic tall Querétaro Washingtonia Palm Trees — instanced trunks + merged fronds (143 -> 2 draw calls!)
+  const palmPlacements: { x: number; z: number; h: number }[] = []
   if (aq.length >= 3) {
     const [x1, z1] = aq[1]
     const [x2, z2] = aq[2]
@@ -2722,12 +2857,56 @@ function buildTreesAndLamps(
     const nz = dx / len
     for (const d of [45, 95, 160, 290, 660, 740, 1080]) {
       const side = d % 2 === 0 ? 15.8 : -16.5
-      addPalm(x1 + (dx / len) * d + nx * side, z1 + (dz / len) * d + nz * side, 10.0 + hash2(d, side) * 3.5)
+      palmPlacements.push({
+        x: x1 + (dx / len) * d + nx * side,
+        z: z1 + (dz / len) * d + nz * side,
+        h: 10.0 + hash2(d, side) * 3.5
+      })
     }
   }
-  // Palms along Constituyentes in front of Funeraria Eternum & Hotel Mirabel (exact from mov3_04!)
   for (const [px, pz] of [[-338, 766], [-322, 759], [-302, 752], [-274, 741]]) {
-    addPalm(px, pz, 9.2 + hash2(px, pz) * 2.2)
+    palmPlacements.push({ x: px, z: pz, h: 9.2 + hash2(px, pz) * 2.2 })
+  }
+  if (palmPlacements.length > 0) {
+    const pTrunkMat = new THREE.MeshStandardMaterial({ color: 0x876f5a, roughness: 0.94 })
+    const pFrondMat = new THREE.MeshStandardMaterial({ color: 0x457d38, roughness: 0.82, side: THREE.DoubleSide })
+    const pTrunkGeo = new THREE.CylinderGeometry(0.17, 0.34, 1.0, 8)
+    pTrunkGeo.translate(0, 0.5, 0)
+    const frondParts: THREE.BufferGeometry[] = []
+    for (let f = 0; f < 12; f++) {
+      const fa = (f / 12) * Math.PI * 2
+      const droop = f % 2 === 0 ? 0.55 : 0.92
+      const curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(Math.sin(fa) * 1.75, 0.95, Math.cos(fa) * 1.75),
+        new THREE.Vector3(Math.sin(fa) * 3.1, -droop, Math.cos(fa) * 3.1)
+      )
+      const fGeo = new THREE.TubeGeometry(curve, 8, 0.14, 4, false)
+      fGeo.scale(1, 0.42, 1)
+      frondParts.push(normalizeForMerge(fGeo))
+      fGeo.dispose()
+    }
+    const pCrownGeo = mergeGeometries(frondParts, false)!
+    for (const fp of frondParts) fp.dispose()
+    const pTrunkInst = new THREE.InstancedMesh(pTrunkGeo, pTrunkMat, palmPlacements.length)
+    const pCrownInst = new THREE.InstancedMesh(pCrownGeo, pFrondMat, palmPlacements.length)
+    pTrunkInst.castShadow = true
+    pCrownInst.castShadow = true
+    palmPlacements.forEach((pl, i) => {
+      const gy = groundYForPoint(pl.x, pl.z)
+      dummy.position.set(pl.x, gy, pl.z)
+      dummy.rotation.set(0, hash2(pl.x, pl.z) * Math.PI * 2, 0)
+      dummy.scale.set(1, pl.h, 1)
+      dummy.updateMatrix()
+      pTrunkInst.setMatrixAt(i, dummy.matrix)
+      dummy.position.set(pl.x, gy + pl.h, pl.z)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      pCrownInst.setMatrixAt(i, dummy.matrix)
+    })
+    pTrunkInst.instanceMatrix.needsUpdate = true
+    pCrownInst.instanceMatrix.needsUpdate = true
+    group.add(pTrunkInst, pCrownInst)
   }
 
   // Colonial streetlamps along Los Arcos, historic plazas, and Alameda Hidalgo esplanade
@@ -3034,7 +3213,7 @@ export function buildCity(
   const rubbleTex = createRubbleMasonryTexture()
   const quoinTex = createArcosQuoinTexture()
 
-  const { wallsMesh, roofsMesh, corniceMesh, buildingMat } = buildBuildingsMeshes(
+  const { group: buildingsGroup, buildingMat } = buildBuildingsMeshes(
     data,
     colliders,
     facadeTex,
@@ -3043,7 +3222,7 @@ export function buildCity(
     aerialOpts?.urbanlabZenea,
     aerialOpts?.urbanlabPilots
   )
-  group.add(wallsMesh, roofsMesh, corniceMesh)
+  group.add(buildingsGroup)
 
   const parksGroup = buildParksMesh(data, sampleY)
   parksGroup.userData.noPs1Snap = true
@@ -3425,6 +3604,7 @@ export function buildCity(
     aqueductLights: acueducto.lights,
     setSurfaceMode: (mode: SurfaceMode) => setWetness(mode === 'damp' ? 0.55 : 0),
     setWetness,
+    updateLights: acueducto.updateLights,
     resolveCollision,
     getNearestDistrict,
     getStreetAt
