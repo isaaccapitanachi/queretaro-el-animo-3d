@@ -1111,29 +1111,35 @@ function buildAlamedaPerimeterAndGomezMorin(
   const greenTowerMat = new THREE.MeshStandardMaterial({ color: 0x5d822c, roughness: 0.45, metalness: 0.48 })
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x4ca7be, roughness: 0.14 })
 
-  // --- 1. ESTACIÓN QROBÚS ALAMEDA (sleek black glass BRT median station at -204.1, 706.6, sheet_01!) ---
+  // --- 1. ESTACIÓN QROBÚS ALAMEDA (Blender hero, real Eje Constituyentes BRT station) ---
+  // Sophisticated current-model station (scripts/blender/build_qrobus_estacion.py,
+  // modelled live via Blender MCP): white slab roof, black fascia/columns,
+  // full glass curtain walls with end doors, stone end panels, bench rows.
+  // Explicitly commissioned hero replacing the old procedural canopy (rule #7 exception).
   const brt = new THREE.Group()
   brt.position.set(-204.1, sampleY(-204.1, 706.6), 706.6); brt.rotation.y = rotC
-  addSkirt(brt, 54, 6.2, 0, 0, 1.6, stoneMat)
-  const platform = new THREE.Mesh(new THREE.BoxGeometry(54, 0.9, 6.2), stoneMat)
-  platform.position.y = 0.45; platform.receiveShadow = true; brt.add(platform)
-  const yellowEdge = new THREE.Mesh(new THREE.BoxGeometry(54, 0.12, 0.32), new THREE.MeshStandardMaterial({ color: 0xf7c600 }))
-  yellowEdge.position.set(0, 0.91, 2.95); brt.add(yellowEdge)
-  const yellowEdge2 = yellowEdge.clone(); yellowEdge2.position.z = -2.95; brt.add(yellowEdge2)
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(56, 0.52, 7.6), bronzeMat)
-  canopy.position.y = 4.65; canopy.castShadow = true; brt.add(canopy)
-  for (let px = -24; px <= 24; px += 8) {
-    const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.8, 0.32), darkSteel); col.position.set(px, 2.7, 0); brt.add(col)
-  }
-  const glassSide = new THREE.Mesh(new THREE.BoxGeometry(50, 2.3, 0.12), new THREE.MeshStandardMaterial({ color: 0x7da4ba, transparent: true, opacity: 0.36 }))
-  glassSide.position.set(0, 2.1, -2.8); brt.add(glassSide)
+  loadPs1Glb('./models/qrobus_estacion.glb', { cloneMaterials: false })
+    .then((loaded) => {
+      brt.add(loaded.scene)
+    })
+    .catch(() => {
+      // Fallback: previous bare procedural station if the GLB fails to load
+      addSkirt(brt, 54, 6.2, 0, 0, 1.6, stoneMat)
+      const platform = new THREE.Mesh(new THREE.BoxGeometry(54, 0.9, 6.2), stoneMat)
+      platform.position.y = 0.45; platform.receiveShadow = true; brt.add(platform)
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(56, 0.52, 7.6), bronzeMat)
+      canopy.position.y = 4.65; canopy.castShadow = true; brt.add(canopy)
+      for (let px = -24; px <= 24; px += 8) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.8, 0.32), darkSteel); col.position.set(px, 2.7, 0); brt.add(col)
+      }
+    })
   const stSignTex = makeSignTex(512, 96, (ctx, w, h) => {
     ctx.fillStyle = '#1b1e22'; ctx.fillRect(0, 0, w, h)
     ctx.fillStyle = '#1494eb'; ctx.fillRect(0, h - 14, w, 14)
     ctx.fillStyle = '#ffffff'; ctx.font = '800 36px "Plus Jakarta Sans", sans-serif'; ctx.textAlign = 'center'; ctx.fillText('ESTACIÓN ALAMEDA · QROBÚS', w / 2, 56)
   })
   const stSign = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.3, 0.18), new THREE.MeshStandardMaterial({ map: stSignTex }))
-  stSign.position.set(0, 5.1, 3.85); brt.add(stSign)
+  stSign.position.set(0, 4.55, 3.95); brt.add(stSign)
   group.add(brt)
 
   // --- 1b. ALAMEDA SOUTH ESPLANADE APRON & CONSTITUYENTES BIKE BOX / CROSSWALK (drone ref alameda_06.png!) ---
