@@ -261,10 +261,10 @@ export class CityMinimap {
     ctx.save()
     ctx.translate(cx, cy)
     ctx.beginPath()
-    ctx.moveTo(0, -30)
-    ctx.lineTo(17, 20)
-    ctx.lineTo(0, 10)
-    ctx.lineTo(-17, 20)
+    ctx.moveTo(0, -24)
+    ctx.lineTo(14, 16)
+    ctx.lineTo(0, 8)
+    ctx.lineTo(-14, 16)
     ctx.closePath()
     ctx.fillStyle = '#ffffff'
     ctx.fill()
@@ -360,12 +360,12 @@ export class CityMinimap {
       ctx.restore()
     }
 
-    // Vehicle arrow, north-up, their signal-yellow — large like Slovenia's
-    // own-car arrow (r 26 in their chart space, scaled to our canvas)
+    // Vehicle arrow, north-up, their signal-yellow — noticeably sized like
+    // Slovenia's own-car arrow (r 26 in their chart space) without dominating
     const [sx, sy] = toScreen(carX, carZ)
     if (sx >= -60 && sx <= w + 60 && sy >= -60 && sy <= h + 60) {
       const fwdAngle = Math.atan2(-Math.cos(carYaw), -Math.sin(carYaw))
-      const r = Math.max(32, h * 0.058)
+      const r = Math.max(24, h * 0.04)
       ctx.save()
       ctx.translate(sx, sy)
       ctx.rotate(fwdAngle + Math.PI / 2)
