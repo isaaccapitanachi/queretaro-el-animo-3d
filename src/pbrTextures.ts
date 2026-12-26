@@ -8,15 +8,21 @@ export interface PbrTextureSet {
   roughnessMap: THREE.Texture
 }
 
+export interface PbrAsphaltTextureSet {
+  map?: THREE.Texture
+  normalMap: THREE.Texture
+  roughnessMap: THREE.Texture
+}
+
 export interface PbrMaterialLibrary {
-  asphalt: PbrTextureSet
+  asphalt: PbrAsphaltTextureSet
   pavers: PbrTextureSet
   stone: PbrTextureSet
   plaster: PbrTextureSet
-  bark: PbrTextureSet
+  bark?: PbrTextureSet
   waterNormal: THREE.Texture
-  leafLaurel: THREE.Texture
-  leafWillow: THREE.Texture
+  leafLaurel?: THREE.Texture
+  leafWillow?: THREE.Texture
   maxAnisotropy: number
 }
 
@@ -164,27 +170,25 @@ export function loadPbrMaterialLibrary(opts?: {
   const loader = new THREE.TextureLoader()
 
   cachedLibPromise = (async () => {
-    const [asphalt, pavers, stone, plaster, bark, waterNormal, leafLaurel, leafWillow] =
+    // Load ONLY the 12 PBR maps actually consumed at runtime (skips unused bark_*,
+    // leaf_laurel, leaf_willow, asphalt_diff -> saves ~472 KB download + ~8.0 MB VRAM).
+    // Source files remain untouched on disk in public/textures/pbr/ for Blender scripts.
+    const [asphaltNor, asphaltRough, pavers, stone, plaster, waterNormal] =
       await Promise.all([
-        loadSet(loader, base, 'asphalt'),
+        loadTexture(loader, `${base}/asphalt_nor.jpg`, false, true),
+        loadTexture(loader, `${base}/asphalt_rough.jpg`, false, true),
         loadSet(loader, base, 'pavers'),
         loadSet(loader, base, 'stone'),
         loadSet(loader, base, 'plaster'),
-        loadSet(loader, base, 'bark'),
-        loadTexture(loader, `${base}/water_normal.png`, false, true),
-        loadTexture(loader, `${base}/leaf_laurel.png`, true, false),
-        loadTexture(loader, `${base}/leaf_willow.png`, true, false)
+        loadTexture(loader, `${base}/water_normal.png`, false, true)
       ])
 
     return {
-      asphalt,
+      asphalt: { normalMap: asphaltNor, roughnessMap: asphaltRough },
       pavers,
       stone,
       plaster,
-      bark,
       waterNormal,
-      leafLaurel,
-      leafWillow,
       maxAnisotropy: maxAniso
     }
   })()

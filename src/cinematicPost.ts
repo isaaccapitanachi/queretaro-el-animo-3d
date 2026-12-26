@@ -64,7 +64,7 @@ const HALATION_FLARE_SHADER = {
       vec4 base = texture2D(tDiffuse, vUv);
       vec3 col = base.rgb;
 
-      // 1. Subtle localized photochemical Halation around bright highlights
+      // 1. Subtle localized photochemical Halation around bright highlights (8 staggered taps)
       if (uStrength > 0.001) {
         vec2 texel = 1.0 / max(uResolution, vec2(1.0));
         vec3 halo = vec3(0.0);
@@ -72,14 +72,11 @@ const HALATION_FLARE_SHADER = {
         for (int i = 0; i < 8; i++) {
           float ang = float(i) * 0.78539816339;
           vec2 dir = vec2(cos(ang), sin(ang));
-
-          vec3 s1 = texture2D(tDiffuse, vUv + dir * texel * 2.5).rgb;
-          halo += s1 * brightMask(s1) * 1.0;
-          wSum += 1.0;
-
-          vec3 s2 = texture2D(tDiffuse, vUv + dir * texel * 6.5).rgb;
-          halo += s2 * brightMask(s2) * 0.6;
-          wSum += 0.6;
+          float r = (mod(float(i), 2.0) < 0.5) ? 2.8 : 6.2;
+          float w = (mod(float(i), 2.0) < 0.5) ? 1.0 : 0.65;
+          vec3 s = texture2D(tDiffuse, vUv + dir * texel * r).rgb;
+          halo += s * brightMask(s) * w;
+          wSum += w;
         }
         halo /= max(wSum, 0.001);
         col += min(halo, vec3(2.4)) * uTint * uStrength;
@@ -146,6 +143,7 @@ export interface CinematicPostFX {
   setSun: (screenX: number, screenY: number, visibility: number, timeSec: number) => void
   setEnabled: (enabled: boolean) => void
   isEnabled: () => boolean
+  willUseComposer: () => boolean
   dispose: () => void
 }
 
@@ -175,7 +173,7 @@ export function createCinematicPostFX(
 
   const renderPass = new RenderPass(scene, camera)
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(Math.max(2, Math.floor(size.x * 0.5)), Math.max(2, Math.floor(size.y * 0.5))),
+    new THREE.Vector2(Math.max(2, Math.floor(size.x * 0.33)), Math.max(2, Math.floor(size.y * 0.33))),
     0.15,
     0.42,
     1.05
@@ -198,14 +196,15 @@ export function createCinematicPostFX(
     const ss = currentWeather === 'sunshower'
     halationPass.uniforms.uSunshowerBoost.value = ss ? 1.0 : 0.0
     if (currentMood === 'day') {
-      bloomPass.strength = ss ? 0.10 : 0.07
+      // Bypass EffectComposer completely in clear daytime (zero bloom/halation/shafts needed)
+      bloomPass.strength = ss ? 0.10 : 0.0
       bloomPass.radius = ss ? 0.36 : 0.30
       bloomPass.threshold = ss ? 1.18 : 1.28
-      halationPass.uniforms.uStrength.value = ss ? 0.09 : 0.05
+      halationPass.uniforms.uStrength.value = ss ? 0.09 : 0.0
       halationPass.uniforms.uThreshold.value = ss ? 1.14 : 1.22
       halationPass.uniforms.uTint.value.set(ss ? '#ffcf8f' : '#ffaa66')
       halationPass.uniforms.uFlareColor.value.set('#fff1cc')
-      moodFlareScale = ss ? 0.62 : 0.22
+      moodFlareScale = ss ? 0.62 : 0.0
     } else if (currentMood === 'golden') {
       // High threshold ensures bloom & halation touch sun disc / lamps, NEVER wet asphalt glare
       bloomPass.strength = ss ? 0.10 : 0.11
@@ -255,16 +254,24 @@ export function createCinematicPostFX(
   const setSize = (width: number, height: number, pixelRatio: number) => {
     composer.setPixelRatio(pixelRatio)
     composer.setSize(width, height)
-    bloomPass.resolution.set(Math.max(2, Math.floor(width * 0.5)), Math.max(2, Math.floor(height * 0.5)))
+    bloomPass.resolution.set(Math.max(2, Math.floor(width * 0.33)), Math.max(2, Math.floor(height * 0.33)))
     halationPass.uniforms.uResolution.value.set(
       Math.max(2, Math.floor(width * pixelRatio)),
       Math.max(2, Math.floor(height * pixelRatio))
     )
   }
 
+  const willUseComposer = (): boolean => {
+    if (!enabled) return false
+    const hasBloom = bloomPass.strength > 0.001
+    const hasHalation = halationPass.uniforms.uStrength.value > 0.001
+    const hasSun = halationPass.uniforms.uSunVis.value > 0.005
+    return hasBloom || hasHalation || hasSun
+  }
+
   return {
     render: () => {
-      if (enabled) composer.render()
+      if (willUseComposer()) composer.render()
       else {
         renderer.setRenderTarget(null)
         renderer.render(scene, camera)
@@ -276,6 +283,7 @@ export function createCinematicPostFX(
     setSun,
     setEnabled: (v: boolean) => { enabled = v },
     isEnabled: () => enabled,
+    willUseComposer,
     dispose: () => {
       rt.dispose()
       bloomPass.dispose()

@@ -14,6 +14,10 @@ export class CityMinimap {
   private maxX = 1780
   private minZ = -1010
   private maxZ = 1150
+  private lastX = NaN
+  private lastZ = NaN
+  private lastYaw = NaN
+  private lastDrawMs = 0
 
   // Base map is rendered at 4× the display resolution so the zoomed, player-centred
   // viewport samples it at ~1:1 instead of magnifying a low-resolution raster.
@@ -140,7 +144,30 @@ export class CityMinimap {
     drawLabel('LOS ARCOS', 1020, -245, '#8f3a2a', -26, -7)
   }
 
+  public invalidate() {
+    this.lastX = NaN
+  }
+
   public update(x: number, z: number, yaw: number) {
+    const hasPrev = Number.isFinite(this.lastX)
+    if (
+      hasPrev &&
+      Math.abs(x - this.lastX) < 0.35 &&
+      Math.abs(z - this.lastZ) < 0.35 &&
+      Math.abs(yaw - this.lastYaw) < 0.004
+    ) {
+      return
+    }
+    const now = performance.now()
+    // Cap continuous 1408x1408 2D redraws to ~30 Hz while driving smoothly
+    if (hasPrev && now - this.lastDrawMs < 32) {
+      return
+    }
+    this.lastX = x
+    this.lastZ = z
+    this.lastYaw = yaw
+    this.lastDrawMs = now
+
     const ctx = this.ctx
     const w = this.canvas.width
     const h = this.canvas.height

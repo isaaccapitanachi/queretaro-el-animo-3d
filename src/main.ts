@@ -151,13 +151,24 @@ async function init() {
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: false,
     powerPreference: 'high-performance'
   })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  type HdResMode = 'auto' | 'high' | 'retina'
+  let hdResMode: HdResMode = 'high'
+  let forcedPixelRatio: number | null = null
+  const computeTargetPixelRatio = (): number => {
+    if (forcedPixelRatio !== null) return THREE.MathUtils.clamp(forcedPixelRatio, 0.5, 2.5)
+    const cap = hdResMode === 'auto' ? 1.0 : hdResMode === 'retina' ? 2.0 : 1.5
+    return Math.min(window.devicePixelRatio || 1, cap)
+  }
+  renderer.setPixelRatio(computeTargetPixelRatio())
   renderer.setSize(window.innerWidth, window.innerHeight)
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  renderer.shadowMap.autoUpdate = false
+  renderer.shadowMap.needsUpdate = true
+  renderer.info.autoReset = false
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.08
   setDualTextureMaxAnisotropy(renderer.capabilities.getMaxAnisotropy())
@@ -201,6 +212,15 @@ async function init() {
   let renderStyle: RenderStyle = 'hd'
   let ps1SnapWanted = true
   let weatherSystem: WeatherSystem | null = null
+  let shadowDirty = true
+  let shadowFrameCounter = 0
+  let lastShadowX = NaN
+  let lastShadowZ = NaN
+  let lastShadowUpdated = false
+  const lastFrameStats = { calls: 0, triangles: 0, postFxActive: false }
+  const markShadowDirty = () => {
+    shadowDirty = true
+  }
   const syncPs1Snap = () => {
     ps1SnapUniforms.uPs1SnapEnabled.value = renderStyle === 'ps1' && ps1SnapWanted ? 1.0 : 0.0
   }
@@ -214,6 +234,7 @@ async function init() {
     setDualTexturesStyle(style)
     weatherSystem?.setRenderStyle(style)
     syncPs1Snap()
+    markShadowDirty()
   }
   applyRenderStyle('hd')
 
@@ -319,6 +340,24 @@ async function init() {
 
   const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.35, 5600)
   const postFx = createCinematicPostFX(renderer, scene, camera)
+  const applyResolution = () => {
+    const pr = computeTargetPixelRatio()
+    renderer.setPixelRatio(pr)
+    renderer.setSize(window.innerWidth, window.innerHeight)
+    const nextPs1 = computePs1Size()
+    ps1Target.setSize(nextPs1.width, nextPs1.height)
+    ps1PostMat.uniforms.uPs1Res.value.set(nextPs1.width, nextPs1.height)
+    postFx.setSize(window.innerWidth, window.innerHeight, pr)
+    markShadowDirty()
+  }
+  const applyHdResMode = (mode: HdResMode) => {
+    hdResMode = mode
+    forcedPixelRatio = null
+    document.querySelectorAll<HTMLButtonElement>('[data-hdres]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.hdres === mode)
+    })
+    applyResolution()
+  }
 
   // Lighting rig
   const hemiLight = new THREE.HemisphereLight('#e8f2ff', '#9c7c63', 0.95)
@@ -805,11 +844,26 @@ async function init() {
     setPostFx: (on: boolean) => { postFxToggle.checked = on; postFx.setEnabled(on) },
     setRender: (r: RenderStyle) => applyRenderStyle(r),
     setCamMode: (c: CameraMode) => setCameraMode(c),
+    setPixelRatio: (r: number | null) => {
+      forcedPixelRatio = r === null ? null : r
+      applyResolution()
+    },
     stats: () => ({
-      calls: renderer.info.render.calls,
-      triangles: renderer.info.render.triangles,
+      calls: lastFrameStats.calls,
+      triangles: lastFrameStats.triangles,
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures
+    }),
+    sceneStats: () => ({
+      calls: lastFrameStats.calls,
+      triangles: lastFrameStats.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      pixelRatio: renderer.getPixelRatio(),
+      devicePixelRatio: window.devicePixelRatio || 1,
+      hdResMode,
+      postFxActive: lastFrameStats.postFxActive,
+      shadowUpdated: lastShadowUpdated
     }),
     projectLocal: (p: number, q: number, y = 0.3) => {
       const w = bqUnloc(p, q)
@@ -1036,10 +1090,11 @@ async function init() {
     }
     if (denueWorld) denueWorld.setTimeOfDay(mode)
     streetLife.update(0, 0, mode)
-    if (universidadWorld) universidadWorld.update(0, mode)
+    if (universidadWorld) universidadWorld.update(0, mode, vehicle.x, vehicle.z)
     bakeEnvironmentIBL(mode, weatherMode)
     postFx.setMood(mode)
     postFx.setWeather(weatherMode)
+    markShadowDirty()
   }
 
   // Camera tracking vectors (initialized early so teleportTo can snap cleanly)
@@ -1376,6 +1431,8 @@ async function init() {
     activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
     activeVehicle.root.rotation.set(vehiclePitch, vehicle.yaw, 0)
     snapCameraToVehicle()
+    minimap.invalidate()
+    markShadowDirty()
     locationLabel.textContent = city.getStreetAt(vehicle.x, vehicle.z)
 
     document.querySelectorAll<HTMLButtonElement>('.spot-option').forEach((btn) => {
@@ -1503,6 +1560,7 @@ async function init() {
       btn.classList.toggle('active', btn.dataset.vehicle === id)
     })
     menuValueVehicle.textContent = id === 'animo' ? 'El Ánimo' : id === 'qrobus' ? 'QroBus' : "March '13"
+    markShadowDirty()
   }
 
   const setCameraMode = (mode: CameraMode) => {
@@ -1520,6 +1578,7 @@ async function init() {
     })
     menuValueCamera.textContent =
       mode === 'chase' ? 'Auto' : mode === 'front' ? 'Frente' : mode === 'hood' ? 'Cabina' : 'Aérea'
+    markShadowDirty()
   }
 
   // --- UI EVENT BINDINGS ---
@@ -1563,6 +1622,14 @@ async function init() {
   document.querySelectorAll<HTMLButtonElement>('[data-surface]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applySurfaceMode((btn.dataset.surface as SurfaceMode) || 'dry')
+      markShadowDirty()
+      btn.blur()
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('[data-hdres]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyHdResMode((btn.dataset.hdres as HdResMode) || 'high')
       btn.blur()
     })
   })
@@ -1908,11 +1975,7 @@ hudBackdrop.addEventListener('click', () => {
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
     camera.updateProjectionMatrix()
-    renderer.setSize(window.innerWidth, window.innerHeight)
-    const nextPs1 = computePs1Size()
-    ps1Target.setSize(nextPs1.width, nextPs1.height)
-    ps1PostMat.uniforms.uPs1Res.value.set(nextPs1.width, nextPs1.height)
-    postFx.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio())
+    applyResolution()
   })
 
   // Initial mood & vehicle — Día + March '13 + HD por defecto para revisión ágil
@@ -1931,7 +1994,7 @@ hudBackdrop.addEventListener('click', () => {
     loaderStatus.textContent = 'Cargando río, ciclovía y árboles de Av. Universidad...'
     await universidadWorld.ready.catch(() => {})
     applyPs1VertexSnap(universidadWorld.group)
-    universidadWorld.update(0, timeOfDay)
+    universidadWorld.update(0, timeOfDay, vehicle.x, vehicle.z)
   }
 
   // Hide loader smoothly
@@ -2107,27 +2170,46 @@ hudBackdrop.addEventListener('click', () => {
       time: timeSec
     })
 
+    // Keep shadow frustum & dynamic light pools centered on active camera focus (aerial target or player vehicle)
+    const camFocusX = inFreeAerial ? freeCamTarget.x : vehicle.x
+    const camFocusY = inFreeAerial ? freeCamTarget.y : vehicleElev
+    const camFocusZ = inFreeAerial ? freeCamTarget.z : vehicle.z
+
     // Update living city (AI traffic, walking pedestrians, soaring birds), street life & drifting sky clouds
     living.update(dt, timeSec, vehicle.x, vehicle.z, timeOfDay)
     streetLife.update(dt, timeSec, timeOfDay)
-    if (universidadWorld) universidadWorld.update(timeSec, timeOfDay)
+    if (universidadWorld) universidadWorld.update(timeSec, timeOfDay, camFocusX, camFocusZ)
     skyMat.uniforms.uTime.value = timeSec
 
     audio.updateEngine(Math.abs(vehicle.speed), accelInput !== 0, activeVehicleId, timeOfDay, dt)
 
-    // Keep shadow frustum & sky dome centered on active camera focus (aerial target or player vehicle)
-    const camFocusX = inFreeAerial ? freeCamTarget.x : vehicle.x
-    const camFocusY = inFreeAerial ? freeCamTarget.y : vehicleElev
-    const camFocusZ = inFreeAerial ? freeCamTarget.z : vehicle.z
-    skyDome.position.set(camFocusX, camFocusY, camFocusZ)
     if (timeOfDay === 'day') sunOffset.set(110, 128, 125) // Warm SE sun directly illuminating Los Arcos & Centro facades!
     else if (timeOfDay === 'golden') sunOffset.set(162, 82, -74) // Radiant ~23° ENE Golden Hour sun (visible disc, rays & flare!)
     else if (timeOfDay === 'sunset') sunOffset.set(-185, 28, 72) // Low warm sun for long dramatic dusk shadows
     else sunOffset.set(-60, 110, -75)
 
-    sunLight.position.set(camFocusX + sunOffset.x, camFocusY + sunOffset.y, camFocusZ + sunOffset.z)
-    sunLight.target.position.set(camFocusX, camFocusY, camFocusZ)
-    sunLight.target.updateMatrixWorld()
+    // Move shadow light / pool nearest aqueduct lights only when focus shifts meaningfully
+    const focusMoved =
+      !Number.isFinite(lastShadowX) || Math.hypot(camFocusX - lastShadowX, camFocusZ - lastShadowZ) > 1.5
+    if (focusMoved || shadowDirty) {
+      sunLight.position.set(camFocusX + sunOffset.x, camFocusY + sunOffset.y, camFocusZ + sunOffset.z)
+      sunLight.target.position.set(camFocusX, camFocusY, camFocusZ)
+      sunLight.target.updateMatrixWorld()
+      lastShadowX = camFocusX
+      lastShadowZ = camFocusZ
+      shadowDirty = true
+    }
+    ;(city as { updateLights?: (x: number, z: number) => void }).updateLights?.(camFocusX, camFocusZ)
+
+    shadowFrameCounter++
+    const periodicTrafficShadow = (!inFreeAerial || Math.abs(vehicle.speed) > 0.25) && shadowFrameCounter % 4 === 0
+    if (shadowDirty || periodicTrafficShadow) {
+      renderer.shadowMap.needsUpdate = true
+      shadowDirty = false
+      lastShadowUpdated = true
+    } else {
+      lastShadowUpdated = false
+    }
 
     // Subtle drifting cloud-break sun modulation during Chubasco con claros (Sunshower)
     if (weatherMode === 'sunshower' && timeOfDay !== 'night') {
@@ -2242,12 +2324,14 @@ hudBackdrop.addEventListener('click', () => {
       locationLabel.textContent = city.getStreetAt(camFocusX, camFocusZ)
     }
 
+    renderer.info.reset()
     if (renderStyle === 'ps1') {
       renderer.setRenderTarget(ps1Target)
       renderer.clear()
       renderer.render(scene, camera)
       renderer.setRenderTarget(null)
       renderer.render(ps1PostScene, ps1PostCamera)
+      lastFrameStats.postFxActive = false
     } else {
       // Project active sun position into UV screen space for solar corona, crepuscular rays & lens flare
       camera.getWorldDirection(tmpCamFwd)
@@ -2265,8 +2349,11 @@ hudBackdrop.addEventListener('click', () => {
       } else {
         postFx.setSun(0.5, 0.5, 0.0, timeSec)
       }
+      lastFrameStats.postFxActive = postFx.willUseComposer()
       postFx.render()
     }
+    lastFrameStats.calls = renderer.info.render.calls
+    lastFrameStats.triangles = renderer.info.render.triangles
   }
 
   requestAnimationFrame(animate)
