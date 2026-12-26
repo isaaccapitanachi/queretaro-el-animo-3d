@@ -248,6 +248,7 @@ body,
 }
 
 body.theme-day #brand-time-icon .icon-day,
+body.theme-golden #brand-time-icon .icon-sunset,
 body.theme-sunset #brand-time-icon .icon-sunset,
 body.theme-night #brand-time-icon .icon-night {
   display: block;

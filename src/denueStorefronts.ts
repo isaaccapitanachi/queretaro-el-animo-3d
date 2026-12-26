@@ -544,9 +544,9 @@ export function buildDenueStorefronts(
   }
 
   const setTimeOfDay = (mode: TimeOfDay) => {
-    const signEm = mode === 'day' ? 0.05 : mode === 'sunset' ? 0.46 : 0.95
+    const signEm = mode === 'day' ? 0.05 : mode === 'golden' ? 0.24 : mode === 'sunset' ? 0.46 : 0.95
     for (const m of signMaterials) m.emissiveIntensity = signEm
-    glowMat.emissiveIntensity = mode === 'day' ? 0.04 : mode === 'sunset' ? 0.72 : 1.38
+    glowMat.emissiveIntensity = mode === 'day' ? 0.04 : mode === 'golden' ? 0.36 : mode === 'sunset' ? 0.72 : 1.38
     glowMat.visible = mode !== 'day'
   }
 

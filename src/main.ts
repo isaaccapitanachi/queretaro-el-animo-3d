@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import './style.css'
-import type { CameraMode, CityData, DenueData, PlayerVehicle, QrobusStopsData, TeleportSpot, TimeOfDay, UrbanLabPilotData, VehicleId } from './types'
+import type { CameraMode, CityData, DenueData, PlayerVehicle, QrobusStopsData, SurfaceMode, TeleportSpot, TimeOfDay, UrbanLabPilotData, VehicleId, WeatherMode } from './types'
 import { createAnimoTruck } from './truck'
 import { createNissanMarch } from './march'
 import { createPlayableQroBus } from './qrobus'
@@ -19,6 +19,8 @@ import { AnimoAudio } from './audio'
 import { CityMinimap } from './minimap'
 import { createBQElevationTracker, bqUnderBridge, bqUnloc } from './arcosCrossing'
 import { createAddressSearchEngine, normalizeQuery, type AddressResult, type AddressResultKind } from './addressSearch'
+import { createCinematicPostFX } from './cinematicPost'
+import { createWeatherSystem, type WeatherSystem } from './weather'
 import {
   applyPs1VertexSnap,
   PS1_POST_FRAGMENT_SHADER,
@@ -73,6 +75,7 @@ async function init() {
   const ps1DitherToggle = document.getElementById('toggle-ps1-dither') as HTMLInputElement
   const ps1QuantizeToggle = document.getElementById('toggle-ps1-quantize') as HTMLInputElement
   const ps1SnapToggle = document.getElementById('toggle-ps1-snap') as HTMLInputElement
+  const postFxToggle = document.getElementById('toggle-postfx') as HTMLInputElement
   const orbitZoom = document.getElementById('orbit-zoom')!
   const zoomInBtn = document.getElementById('btn-zoom-in') as HTMLButtonElement
   const zoomOutBtn = document.getElementById('btn-zoom-out') as HTMLButtonElement
@@ -197,6 +200,7 @@ async function init() {
 
   let renderStyle: RenderStyle = 'hd'
   let ps1SnapWanted = true
+  let weatherSystem: WeatherSystem | null = null
   const syncPs1Snap = () => {
     ps1SnapUniforms.uPs1SnapEnabled.value = renderStyle === 'ps1' && ps1SnapWanted ? 1.0 : 0.0
   }
@@ -208,6 +212,7 @@ async function init() {
       btn.classList.toggle('active', btn.dataset.render === style)
     })
     setDualTexturesStyle(style)
+    weatherSystem?.setRenderStyle(style)
     syncPs1Snap()
   }
   applyRenderStyle('hd')
@@ -266,34 +271,45 @@ async function init() {
   })
   iblScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 24, 16), iblSkyMat))
   let envRT: THREE.WebGLRenderTarget | null = null
-  const bakeEnvironmentIBL = (mode: TimeOfDay) => {
+  const bakeEnvironmentIBL = (mode: TimeOfDay, weather: WeatherMode = 'clear') => {
+    const storm = weather === 'sunshower'
     if (mode === 'day') {
-      iblSkyMat.uniforms.topColor.value.set('#2b6cb8')
-      iblSkyMat.uniforms.midColor.value.set('#73ade0')
-      iblSkyMat.uniforms.horizonColor.value.set('#d9e6f0')
-      iblSkyMat.uniforms.groundColor.value.set('#4f4438')
+      iblSkyMat.uniforms.topColor.value.set(storm ? '#244b85' : '#2b6cb8')
+      iblSkyMat.uniforms.midColor.value.set(storm ? '#617a96' : '#73ade0')
+      iblSkyMat.uniforms.horizonColor.value.set(storm ? '#b2becb' : '#d9e6f0')
+      iblSkyMat.uniforms.groundColor.value.set(storm ? '#4a4640' : '#4f4438')
       iblSkyMat.uniforms.sunDir.value.set(110, 128, 125).normalize()
-      iblSkyMat.uniforms.sunColor.value.set('#fff1d4')
-      iblSkyMat.uniforms.sunIntensity.value = 1.9
-      scene.environmentIntensity = 0.55
+      iblSkyMat.uniforms.sunColor.value.set(storm ? '#ffe4b8' : '#fff1d4')
+      iblSkyMat.uniforms.sunIntensity.value = storm ? 1.85 : 1.9
+      scene.environmentIntensity = storm ? 0.68 : 0.55
+    } else if (mode === 'golden') {
+      // Radiant warm Golden Hour (higher ~23° ENE sun, clearer sky + richer honey-gold horizon)
+      iblSkyMat.uniforms.topColor.value.set(storm ? '#294982' : '#3560a3')
+      iblSkyMat.uniforms.midColor.value.set(storm ? '#6e8199' : '#a4b2c8')
+      iblSkyMat.uniforms.horizonColor.value.set(storm ? '#e6ad6f' : '#ffae52')
+      iblSkyMat.uniforms.groundColor.value.set(storm ? '#685645' : '#96714d')
+      iblSkyMat.uniforms.sunDir.value.set(162, 82, -74).normalize()
+      iblSkyMat.uniforms.sunColor.value.set('#ffc161')
+      iblSkyMat.uniforms.sunIntensity.value = storm ? 2.10 : 1.90
+      scene.environmentIntensity = storm ? 0.92 : 0.88
     } else if (mode === 'sunset') {
-      iblSkyMat.uniforms.topColor.value.set('#261f52')
-      iblSkyMat.uniforms.midColor.value.set('#8c4976')
-      iblSkyMat.uniforms.horizonColor.value.set('#ff9957')
+      iblSkyMat.uniforms.topColor.value.set(storm ? '#1d1c42' : '#261f52')
+      iblSkyMat.uniforms.midColor.value.set(storm ? '#5d426a' : '#8c4976')
+      iblSkyMat.uniforms.horizonColor.value.set(storm ? '#d9895f' : '#ff9957')
       iblSkyMat.uniforms.groundColor.value.set('#382422')
       iblSkyMat.uniforms.sunDir.value.set(-185, 28, 72).normalize()
       iblSkyMat.uniforms.sunColor.value.set('#ff9d52')
       iblSkyMat.uniforms.sunIntensity.value = 1.85
-      scene.environmentIntensity = 0.45
+      scene.environmentIntensity = storm ? 0.54 : 0.45
     } else {
-      iblSkyMat.uniforms.topColor.value.set('#0e0f26')
-      iblSkyMat.uniforms.midColor.value.set('#28204c')
-      iblSkyMat.uniforms.horizonColor.value.set('#593b5e')
+      iblSkyMat.uniforms.topColor.value.set(storm ? '#0a0d22' : '#0e0f26')
+      iblSkyMat.uniforms.midColor.value.set(storm ? '#222346' : '#28204c')
+      iblSkyMat.uniforms.horizonColor.value.set(storm ? '#423859' : '#593b5e')
       iblSkyMat.uniforms.groundColor.value.set('#201724')
       iblSkyMat.uniforms.sunDir.value.set(0.52, 0.38, -0.76).normalize()
-      iblSkyMat.uniforms.sunColor.value.set('#c9d1ff')
-      iblSkyMat.uniforms.sunIntensity.value = 0.75
-      scene.environmentIntensity = 0.38
+      iblSkyMat.uniforms.sunColor.value.set(storm ? '#b6c5f5' : '#c9d1ff')
+      iblSkyMat.uniforms.sunIntensity.value = storm ? 0.65 : 0.75
+      scene.environmentIntensity = storm ? 0.46 : 0.38
     }
     const nextEnv = pmremGenerator.fromScene(iblScene, 0.04)
     scene.environment = nextEnv.texture
@@ -302,6 +318,7 @@ async function init() {
   }
 
   const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.35, 5600)
+  const postFx = createCinematicPostFX(renderer, scene, camera)
 
   // Lighting rig
   const hemiLight = new THREE.HemisphereLight('#e8f2ff', '#9c7c63', 0.95)
@@ -318,6 +335,7 @@ async function init() {
   sunLight.shadow.camera.top = sBounds
   sunLight.shadow.camera.bottom = -sBounds
   sunLight.shadow.bias = -0.0005
+  sunLight.shadow.radius = 2.4
   scene.add(sunLight)
   scene.add(sunLight.target)
 
@@ -336,6 +354,12 @@ async function init() {
       moonDir: { value: new THREE.Vector3(0.56, 0.31, -0.77).normalize() },
       moonOpacity: { value: 0.85 },
       moonColor: { value: new THREE.Color('#fff2d4') },
+      sunDir: { value: new THREE.Vector3(-0.88, 0.28, 0.38).normalize() },
+      sunOpacity: { value: 0.0 },
+      sunColor: { value: new THREE.Color('#ffe2ad') },
+      uStorminess: { value: 0.0 },
+      uStormBaseColor: { value: new THREE.Color('#3e4c62') },
+      uStormRimColor: { value: new THREE.Color('#ffd185') },
       uTime: { value: 0.0 }
     },
     vertexShader: `
@@ -357,6 +381,12 @@ async function init() {
       uniform vec3 moonDir;
       uniform float moonOpacity;
       uniform vec3 moonColor;
+      uniform vec3 sunDir;
+      uniform float sunOpacity;
+      uniform vec3 sunColor;
+      uniform float uStorminess;
+      uniform vec3 uStormBaseColor;
+      uniform vec3 uStormRimColor;
       uniform float uTime;
       varying vec3 vLocalDir;
 
@@ -414,20 +444,119 @@ async function init() {
           sky = mix(sky, moonColor * 1.15, disc * 0.92);
         }
 
+        // Elevated golden-hour sun disc + warm Mie scatter + sky crepuscular rays
+        if (sunOpacity > 0.01 && d.y > -0.05) {
+          vec3 sDir = normalize(sunDir);
+          float sd = max(dot(d, sDir), 0.0);
+          float broadGlow = pow(sd, 4.0) * 0.36 * sunOpacity;
+          float innerGlow = pow(sd, 28.0) * 0.62 * sunOpacity;
+          float sunDisc = smoothstep(0.9978, 0.9991, sd) * sunOpacity;
+          // Soft sunbeams fanning outward from the sun in sky space
+          vec3 upRef = vec3(0.0, 1.0, 0.0);
+          vec3 sRight = normalize(cross(upRef, sDir));
+          vec3 sUp = cross(sDir, sRight);
+          float sAng = atan(dot(d, sUp), dot(d, sRight));
+          float rayFan = pow(max(sin(sAng * 6.0 + uTime * 0.05), 0.0), 3.0) * 0.55
+                       + pow(max(sin(sAng * 11.0 - 0.6), 0.0), 5.0) * 0.45;
+          float rays = rayFan * pow(sd, 7.0) * 0.38 * sunOpacity;
+          sky += sunColor * (broadGlow + innerGlow + rays);
+          sky = mix(sky, vec3(1.85, 1.52, 1.02), sunDisc * 0.96);
+        }
+
         // Volumetric-feel drifting cumulus clouds fading smoothly into the horizon mist
-        if (d.y > 0.02) {
-          vec2 uv = d.xz / (d.y + 0.20) * 1.55;
+        if (d.y > 0.015) {
+          vec2 uv = d.xz / (d.y + 0.16) * 1.45;
           uv += vec2(uTime * 0.0085, uTime * 0.0035);
           float n1 = fbm(uv);
-          float n2 = fbm(uv * 2.1 - vec2(uTime * 0.004, 0.0));
-          float cloudMask = smoothstep(0.49, 0.77, n1 * 0.72 + n2 * 0.34);
-          float elevFade = smoothstep(0.04, 0.26, d.y);
-          float shadeMix = smoothstep(0.44, 0.78, n2);
+          float n2 = fbm(uv * 2.15 - vec2(uTime * 0.004, 0.0));
+          float cloudMask = smoothstep(0.46, 0.74, n1 * 0.70 + n2 * 0.36);
+          float elevFade = smoothstep(0.02, 0.18, d.y);
+          float shadeMix = smoothstep(0.40, 0.78, n2);
           vec3 cCol = mix(cloudShade, cloudColor, shadeMix);
-          sky = mix(sky, cCol, cloudMask * elevFade * cloudOpacity);
+          sky = mix(sky, cCol, cloudMask * elevFade * cloudOpacity * (1.0 - uStorminess * 0.72));
+        }
+
+        // Sunshower broken storm clouds (Chubasco con claros): domain-warped billowy cumulonimbus
+        // banks framing a glowing opening near the sun, deep slate-blue undersides, warm golden rims,
+        // distant rain curtain & sharp cloud-gap shafts — ZERO washed-out cream blanket.
+        if (uStorminess > 0.01 && d.y > 0.005) {
+          vec3 sDir = normalize(sunDir);
+          float toSun = max(dot(d, sDir), 0.0);
+          float elevFade = smoothstep(0.01, 0.085, d.y);
+
+          // Distant soft vertical rain-curtain wisps beneath storm banks away from the sun opening
+          float rainAz = atan(d.z, d.x);
+          float rainCurtain = fbm(vec2(rainAz * 7.5 + uTime * 0.012, d.y * 1.4)) * 0.65
+                            + fbm(vec2(rainAz * 19.0 - uTime * 0.008, d.y * 0.8)) * 0.35;
+          float hBand = smoothstep(0.26, 0.04, d.y) * smoothstep(0.005, 0.04, d.y);
+          float awaySun = 1.0 - smoothstep(0.55, 0.94, toSun);
+          vec3 curtainCol = mix(uStormBaseColor * 0.88, uStormRimColor * 0.62, 0.18 + 0.35 * pow(toSun, 2.0));
+          sky = mix(sky, curtainCol, smoothstep(0.32, 0.72, rainCurtain) * hBand * awaySun * 0.42 * uStorminess);
+
+          // Project onto curved sky canopy so dramatic storm banks sit visibly across driving eye level
+          vec2 baseUv = d.xz / (d.y + 0.19) * 0.95 + vec2(uTime * 0.012, uTime * 0.005);
+          // Domain warp produces authentic churning cauliflower cumulonimbus silhouettes
+          vec2 warp = vec2(
+            fbm(baseUv * 1.15 + vec2(2.3, 7.1)),
+            fbm(baseUv * 1.15 + vec2(8.4, 1.9))
+          ) - 0.5;
+          vec2 wUv = baseUv + warp * 0.62;
+
+          float cCoarse = fbm(wUv);
+          float cBillow = fbm(wUv * 2.55 - vec2(uTime * 0.006, 0.0) + warp * 0.35);
+          float cFine = fbm(wUv * 5.2 + vec2(4.1, -2.7));
+          float density = cCoarse * 0.58 + cBillow * 0.30 + cFine * 0.18;
+
+          // Keep dramatic broken openings right around the sun while dark banks tower left & right
+          float sunBreak = pow(toSun, 8.0) * 0.28 + pow(toSun, 2.5) * 0.08;
+          // Lower-to-upper canopy bias ensures rich storm clouds fill the upper 60% of the driving view
+          float canopyBoost = smoothstep(0.02, 0.22, d.y) * 0.11;
+          float cloudVal = density + canopyBoost - sunBreak;
+          float deckMask = smoothstep(0.45, 0.66, cloudVal);
+
+          // Directional relief sampling toward the sun for sculpted dark-belly vs sunlit-crest contrast
+          vec2 sunStep = normalize(sDir.xz + vec2(0.0001)) * 0.12;
+          float dTowardSun = fbm(wUv + sunStep) * 0.62 + fbm((wUv + sunStep) * 2.55) * 0.38;
+          float sunCatch = clamp((cloudVal - (dTowardSun + canopyBoost - sunBreak)) * 4.8 + 0.34, 0.0, 1.0);
+          float heightLight = smoothstep(0.06, 0.34, d.y);
+
+          // Deep dramatic blue-charcoal storm underside vs luminous warm sunlit tops
+          vec3 bellyDark = uStormBaseColor * 0.50;
+          vec3 bellyMid = uStormBaseColor * 0.96;
+          vec3 sunlitCrest = mix(uStormRimColor * 0.92, vec3(1.0, 0.95, 0.86), 0.28);
+          vec3 deckCol = mix(bellyDark, bellyMid, smoothstep(0.15, 0.65, sunCatch) * 0.72 + heightLight * 0.22);
+          deckCol = mix(deckCol, sunlitCrest, smoothstep(0.56, 0.94, sunCatch) * (0.28 + 0.65 * pow(toSun, 1.8)));
+
+          // Sharp warm silver/golden lining around broken cloud edges facing the sun
+          float thinRim = smoothstep(0.02, 0.26, deckMask) * (1.0 - smoothstep(0.32, 0.78, deckMask));
+          float backlit = pow(toSun, 2.2) * 1.15 + 0.22;
+          deckCol += uStormRimColor * min(thinRim * backlit * 0.88, 1.05);
+
+          // Dramatic crepuscular rays ONLY when the sun is active (never out of the moon at night!)
+          if (sunOpacity > 0.01) {
+            vec3 upRef = vec3(0.0, 1.0, 0.0);
+            vec3 sr = normalize(cross(upRef, sDir));
+            vec3 su = cross(sDir, sr);
+            float sAng = atan(dot(d, su), dot(d, sr));
+            float gapBeam = pow(max(sin(sAng * 9.0 + uTime * 0.04), 0.0), 4.0) * 0.55
+                          + pow(max(cos(sAng * 15.0 - 1.2), 0.0), 6.0) * 0.45;
+            float beamMask = (1.0 - deckMask * 0.82) * pow(toSun, 5.0) * smoothstep(0.45, 0.04, d.y);
+            sky += uStormRimColor * gapBeam * beamMask * 0.42 * uStorminess * sunOpacity;
+          }
+
+          sky = mix(sky, deckCol, deckMask * elevFade * 0.94 * uStorminess);
+
+          // Crisp dark secondary foreground scud wisps crossing bright openings for depth & parallax
+          vec2 sUv2 = d.xz / (d.y + 0.14) * 1.85 + vec2(uTime * 0.020, uTime * 0.008) + vec2(9.2, 3.8);
+          float sc2 = fbm(sUv2 + warp * 0.25);
+          float wispMask = smoothstep(0.54, 0.79, sc2) * smoothstep(0.03, 0.16, d.y) * (1.0 - smoothstep(0.48, 0.82, d.y));
+          vec3 wispCol = mix(uStormBaseColor * 0.58, uStormRimColor * 0.90, smoothstep(0.30, 0.85, pow(toSun, 2.0)));
+          sky = mix(sky, wispCol, wispMask * 0.48 * uStorminess);
         }
 
         gl_FragColor = vec4(sky, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `
   })
@@ -461,6 +590,11 @@ async function init() {
       ? buildUniversidadSlice(universidadSliceData, terrain.sampleY, pbrLib)
       : null
   if (universidadWorld) scene.add(universidadWorld.group)
+
+  // GPU Sunshower weather (rain streaks + ground splash ripples; 0 draw calls when clear)
+  weatherSystem = createWeatherSystem()
+  weatherSystem.setRenderStyle(renderStyle)
+  scene.add(weatherSystem.group)
 
   // Selectable Player Vehicles: El Ánimo's Yellow Pickup + 2013 Nissan March (Gris Claro) + QroBus!
   const vehicles: Record<VehicleId, PlayerVehicle> = {
@@ -627,6 +761,8 @@ async function init() {
     return THREE.MathUtils.clamp(Math.atan2(yAhead - yBehind, 3.6), -0.25, 0.25)
   }
   let timeOfDay: TimeOfDay = 'day'
+  let weatherMode: WeatherMode = 'clear'
+  let baseSunIntensity = 2.38
   let phraseIdx = 0
 
   // Orbit / free-roam aerial camera state
@@ -663,6 +799,18 @@ async function init() {
     nofly: () => { debugFly = null },
     get: () => ({ x: vehicle.x, z: vehicle.z, elev: vehicleElev, yaw: vehicle.yaw }),
     orbit: (oy: number, op: number, od: number) => { orbitYaw = oy; orbitPitch = op; orbitDist = od },
+    setTime: (m: TimeOfDay) => applyTimeOfDay(m),
+    setWeather: (w: WeatherMode) => applyWeatherMode(w),
+    setSurface: (s: SurfaceMode) => applySurfaceMode(s),
+    setPostFx: (on: boolean) => { postFxToggle.checked = on; postFx.setEnabled(on) },
+    setRender: (r: RenderStyle) => applyRenderStyle(r),
+    setCamMode: (c: CameraMode) => setCameraMode(c),
+    stats: () => ({
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures
+    }),
     projectLocal: (p: number, q: number, y = 0.3) => {
       const w = bqUnloc(p, q)
       const v = new THREE.Vector3(w[0], y, w[1]).project(camera)
@@ -714,79 +862,171 @@ async function init() {
     }
   }
 
+  let surfaceMode: SurfaceMode = 'dry'
+  const syncEffectiveSurface = () => {
+    const wetness = weatherMode === 'sunshower' ? 0.95 : surfaceMode === 'damp' ? 0.55 : 0.0
+    city.setWetness(wetness)
+    if (universidadWorld) universidadWorld.setWetness(wetness)
+  }
+  const applySurfaceMode = (mode: SurfaceMode) => {
+    surfaceMode = mode
+    syncEffectiveSurface()
+    document.querySelectorAll<HTMLButtonElement>('[data-surface]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.surface === mode)
+    })
+  }
+
+  const updateTimeMenuValue = () => {
+    const base =
+      timeOfDay === 'day'
+        ? 'Día'
+        : timeOfDay === 'golden'
+          ? 'Hora dorada'
+          : timeOfDay === 'night'
+            ? 'Noche'
+            : 'Atardecer clásico'
+    menuValueTime.textContent = weatherMode === 'sunshower' ? `${base} · Chubasco` : base
+  }
+
+  const applyWeatherMode = (weather: WeatherMode) => {
+    weatherMode = weather
+    document.body.classList.toggle('weather-sunshower', weather === 'sunshower')
+    document.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.weather === weather)
+    })
+    audio.setWeather(weather)
+    postFx.setWeather(weather)
+    syncEffectiveSurface()
+    applyTimeOfDay(timeOfDay)
+  }
+
   const applyTimeOfDay = (mode: TimeOfDay) => {
+    const storm = weatherMode === 'sunshower'
     timeOfDay = mode
     document.body.classList.toggle('theme-day', mode === 'day')
+    document.body.classList.toggle('theme-golden', mode === 'golden')
     document.body.classList.toggle('theme-sunset', mode === 'sunset')
     document.body.classList.toggle('theme-night', mode === 'night')
     document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((b) => {
       b.classList.toggle('active', b.dataset.time === mode)
     })
-    menuValueTime.textContent = mode === 'day' ? 'Día' : mode === 'night' ? 'Noche' : 'Atardecer'
+    updateTimeMenuValue()
+
+    skyMat.uniforms.uStorminess.value = storm ? 1.0 : 0.0
 
     if (mode === 'day') {
-      skyMat.uniforms.topColor.value.set('#1c5eb8')
-      skyMat.uniforms.midColor.value.set('#5c9cd9')
-      skyMat.uniforms.bottomColor.value.set('#d4e4f2')
-      skyMat.uniforms.cloudColor.value.set('#fffaf0')
-      skyMat.uniforms.cloudShade.value.set('#9fb8d1')
-      skyMat.uniforms.cloudOpacity.value = 0.78
+      skyMat.uniforms.topColor.value.set(storm ? '#194c94' : '#1c5eb8')
+      skyMat.uniforms.midColor.value.set(storm ? '#4b7dad' : '#5c9cd9')
+      skyMat.uniforms.bottomColor.value.set(storm ? '#b4c6d6' : '#d4e4f2')
+      skyMat.uniforms.cloudColor.value.set(storm ? '#dfe7ef' : '#fffaf0')
+      skyMat.uniforms.cloudShade.value.set(storm ? '#56687f' : '#9fb8d1')
+      skyMat.uniforms.cloudOpacity.value = storm ? 0.56 : 0.78
       skyMat.uniforms.starOpacity.value = 0.0
       skyMat.uniforms.moonOpacity.value = 0.0
-      scene.fog = new THREE.FogExp2('#cfdae4', 0.00052)
-      hemiLight.color.set('#f2f0ea')
-      hemiLight.groundColor.set('#b89373')
-      hemiLight.intensity = 1.12
-      sunLight.color.set('#fff0cf')
-      sunLight.intensity = 2.38
-      renderer.toneMappingExposure = 1.08
-      city.buildingMat.emissiveIntensity = 0
+      skyMat.uniforms.sunDir.value.set(110, 128, 125).normalize()
+      skyMat.uniforms.sunOpacity.value = storm ? 0.72 : 0.0
+      skyMat.uniforms.sunColor.value.set(storm ? '#ffebb8' : '#ffe2ad')
+      skyMat.uniforms.uStormBaseColor.value.set('#3f5066')
+      skyMat.uniforms.uStormRimColor.value.set('#fff4dc')
+      scene.fog = new THREE.FogExp2(storm ? '#a8b2bf' : '#cfdae4', storm ? 0.00058 : 0.00052)
+      hemiLight.color.set(storm ? '#9eb5cc' : '#f2f0ea')
+      hemiLight.groundColor.set(storm ? '#6e665a' : '#b89373')
+      hemiLight.intensity = storm ? 1.02 : 1.12
+      sunLight.color.set(storm ? '#ffdfad' : '#fff0cf')
+      baseSunIntensity = storm ? 2.25 : 2.38
+      sunLight.intensity = baseSunIntensity
+      sunLight.shadow.radius = storm ? 2.6 : 2.2
+      renderer.toneMappingExposure = storm ? 1.10 : 1.08
+      city.buildingMat.emissiveIntensity = storm ? 0.08 : 0
       city.lampGlowMat.emissive.set('#ffbd54')
-      city.lampGlowMat.emissiveIntensity = 0.06
+      city.lampGlowMat.emissiveIntensity = storm ? 0.25 : 0.06
       city.aqueductGlowMat.emissiveIntensity = 0
       for (const l of city.aqueductLights) l.intensity = 0
+    } else if (mode === 'golden') {
+      // Radiant Golden Hour (Atardecer v2): clearer azure zenith -> creamy warm sky -> honey-amber horizon,
+      // higher ~23° ENE sun casting forward sunbeams, flare & long warm shadows with bright legible fill.
+      // In Sunshower mode: cobalt-slate storm clouds part around the golden sun for crisp warm-vs-cool contrast.
+      skyMat.uniforms.topColor.value.set(storm ? '#1b3568' : '#3560a3')
+      skyMat.uniforms.midColor.value.set(storm ? '#4d6585' : '#a4b2c8')
+      skyMat.uniforms.bottomColor.value.set(storm ? '#e89e54' : '#ffae52')
+      skyMat.uniforms.cloudColor.value.set(storm ? '#ffd8a0' : '#ffe4b5')
+      skyMat.uniforms.cloudShade.value.set(storm ? '#374258' : '#be9491')
+      skyMat.uniforms.cloudOpacity.value = storm ? 0.24 : 0.46
+      skyMat.uniforms.starOpacity.value = 0.0
+      skyMat.uniforms.moonOpacity.value = 0.0
+      skyMat.uniforms.sunDir.value.set(162, 82, -74).normalize()
+      skyMat.uniforms.sunOpacity.value = storm ? 0.78 : 0.96
+      skyMat.uniforms.sunColor.value.set('#ffbd59')
+      skyMat.uniforms.uStormBaseColor.value.set('#222d40')
+      skyMat.uniforms.uStormRimColor.value.set('#ffcf74')
+      scene.fog = new THREE.FogExp2(storm ? '#a8b0bc' : '#ecc592', storm ? 0.00050 : 0.00038)
+      hemiLight.color.set(storm ? '#94b2d6' : '#d0d6e6')
+      hemiLight.groundColor.set(storm ? '#75604c' : '#c28a56')
+      hemiLight.intensity = storm ? 1.32 : 1.52
+      sunLight.color.set(storm ? '#ffba58' : '#ffbf62')
+      baseSunIntensity = storm ? 2.35 : 2.95
+      sunLight.intensity = baseSunIntensity
+      sunLight.shadow.radius = storm ? 2.8 : 2.6
+      renderer.toneMappingExposure = storm ? 1.08 : 1.12
+      city.buildingMat.emissiveIntensity = storm ? 0.34 : 0.20
+      city.lampGlowMat.emissive.set('#ffbe5e')
+      city.lampGlowMat.emissiveIntensity = storm ? 1.45 : 0.95
+      city.aqueductGlowMat.emissiveIntensity = storm ? 1.15 : 0.75
+      for (const l of city.aqueductLights) l.intensity = storm ? 60 : 40
     } else if (mode === 'sunset') {
       // Star mood (Etapa 2): Shenmue / Boku no Natsuyasumi dusk — indigo -> mauve -> warm peach
-      skyMat.uniforms.topColor.value.set('#221b4a')
-      skyMat.uniforms.midColor.value.set('#874272')
-      skyMat.uniforms.bottomColor.value.set('#ff8f47')
-      skyMat.uniforms.cloudColor.value.set('#ffbe8a')
-      skyMat.uniforms.cloudShade.value.set('#593059')
-      skyMat.uniforms.cloudOpacity.value = 0.62
-      skyMat.uniforms.starOpacity.value = 0.34
+      skyMat.uniforms.topColor.value.set(storm ? '#1c1a42' : '#221b4a')
+      skyMat.uniforms.midColor.value.set(storm ? '#6a3d6b' : '#874272')
+      skyMat.uniforms.bottomColor.value.set(storm ? '#db8254' : '#ff8f47')
+      skyMat.uniforms.cloudColor.value.set(storm ? '#ebac84' : '#ffbe8a')
+      skyMat.uniforms.cloudShade.value.set(storm ? '#382a48' : '#593059')
+      skyMat.uniforms.cloudOpacity.value = storm ? 0.45 : 0.62
+      skyMat.uniforms.starOpacity.value = storm ? 0.14 : 0.34
       skyMat.uniforms.moonDir.value.set(0.56, 0.28, -0.78).normalize()
-      skyMat.uniforms.moonOpacity.value = 0.85
+      skyMat.uniforms.moonOpacity.value = storm ? 0.48 : 0.85
       skyMat.uniforms.moonColor.value.set('#ffefd1')
-      scene.fog = new THREE.FogExp2('#a06374', 0.00118)
-      hemiLight.color.set('#c489b0')
-      hemiLight.groundColor.set('#50312c')
-      hemiLight.intensity = 0.88
-      sunLight.color.set('#ff9242')
-      sunLight.intensity = 2.65
+      skyMat.uniforms.sunDir.value.set(-185, 28, 72).normalize()
+      skyMat.uniforms.sunOpacity.value = 0.0
+      skyMat.uniforms.uStormBaseColor.value.set('#32314a')
+      skyMat.uniforms.uStormRimColor.value.set('#ffb473')
+      scene.fog = new THREE.FogExp2(storm ? '#7c6375' : '#a06374', storm ? 0.00095 : 0.00118)
+      hemiLight.color.set(storm ? '#888cb8' : '#c489b0')
+      hemiLight.groundColor.set(storm ? '#442c2d' : '#50312c')
+      hemiLight.intensity = storm ? 0.85 : 0.88
+      sunLight.color.set(storm ? '#ff9a4f' : '#ff9242')
+      baseSunIntensity = storm ? 2.45 : 2.65
+      sunLight.intensity = baseSunIntensity
+      sunLight.shadow.radius = 2.4
       renderer.toneMappingExposure = 1.05
-      city.buildingMat.emissiveIntensity = 0.85
+      city.buildingMat.emissiveIntensity = storm ? 0.95 : 0.85
       city.lampGlowMat.emissive.set('#ff9a38')
-      city.lampGlowMat.emissiveIntensity = 2.4
+      city.lampGlowMat.emissiveIntensity = storm ? 2.6 : 2.4
       city.aqueductGlowMat.emissiveIntensity = 2.2
       for (const l of city.aqueductLights) l.intensity = 95
     } else {
       // Night (Etapa 2): deep violet-navy sky, crisp moon, dense purple mist & sodium-vapor amber lamps
-      skyMat.uniforms.topColor.value.set('#080818')
-      skyMat.uniforms.midColor.value.set('#1c1638')
-      skyMat.uniforms.bottomColor.value.set('#432a52')
-      skyMat.uniforms.cloudColor.value.set('#4c3a63')
+      skyMat.uniforms.topColor.value.set(storm ? '#060714' : '#080818')
+      skyMat.uniforms.midColor.value.set(storm ? '#161630' : '#1c1638')
+      skyMat.uniforms.bottomColor.value.set(storm ? '#302446' : '#432a52')
+      skyMat.uniforms.cloudColor.value.set(storm ? '#3c3a5e' : '#4c3a63')
       skyMat.uniforms.cloudShade.value.set('#19132e')
-      skyMat.uniforms.cloudOpacity.value = 0.44
-      skyMat.uniforms.starOpacity.value = 0.92
+      skyMat.uniforms.cloudOpacity.value = storm ? 0.36 : 0.44
+      skyMat.uniforms.starOpacity.value = storm ? 0.35 : 0.92
       skyMat.uniforms.moonDir.value.set(0.52, 0.38, -0.76).normalize()
-      skyMat.uniforms.moonOpacity.value = 0.96
+      skyMat.uniforms.moonOpacity.value = storm ? 0.55 : 0.96
       skyMat.uniforms.moonColor.value.set('#eef0ff')
-      scene.fog = new THREE.FogExp2('#241a38', 0.00135)
-      hemiLight.color.set('#6e68ab')
-      hemiLight.groundColor.set('#2c1d2e')
-      hemiLight.intensity = 0.84
-      sunLight.color.set('#8f9be0')
-      sunLight.intensity = 0.72
+      skyMat.uniforms.sunDir.value.set(0.52, 0.38, -0.76).normalize()
+      skyMat.uniforms.sunOpacity.value = 0.0
+      skyMat.uniforms.uStormBaseColor.value.set('#1d2238')
+      skyMat.uniforms.uStormRimColor.value.set('#7e8ab0')
+      scene.fog = new THREE.FogExp2(storm ? '#1e1c30' : '#241a38', storm ? 0.00125 : 0.00135)
+      hemiLight.color.set(storm ? '#5a6494' : '#6e68ab')
+      hemiLight.groundColor.set(storm ? '#241b2c' : '#2c1d2e')
+      hemiLight.intensity = storm ? 0.78 : 0.84
+      sunLight.color.set(storm ? '#8ea0d6' : '#8f9be0')
+      baseSunIntensity = storm ? 0.68 : 0.72
+      sunLight.intensity = baseSunIntensity
+      sunLight.shadow.radius = 2.0
       renderer.toneMappingExposure = 1.18
       city.buildingMat.emissiveIntensity = 1.48
       city.lampGlowMat.emissive.set('#ff972c')
@@ -797,7 +1037,9 @@ async function init() {
     if (denueWorld) denueWorld.setTimeOfDay(mode)
     streetLife.update(0, 0, mode)
     if (universidadWorld) universidadWorld.update(0, mode)
-    bakeEnvironmentIBL(mode)
+    bakeEnvironmentIBL(mode, weatherMode)
+    postFx.setMood(mode)
+    postFx.setWeather(weatherMode)
   }
 
   // Camera tracking vectors (initialized early so teleportTo can snap cleanly)
@@ -1318,6 +1560,21 @@ async function init() {
     })
   })
 
+  document.querySelectorAll<HTMLButtonElement>('[data-surface]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applySurfaceMode((btn.dataset.surface as SurfaceMode) || 'dry')
+      btn.blur()
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      audio.unlock()
+      applyWeatherMode((btn.dataset.weather as WeatherMode) || 'clear')
+      btn.blur()
+    })
+  })
+
   document.querySelectorAll<HTMLButtonElement>('[data-submenu]').forEach((btn) => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation()
@@ -1643,6 +1900,10 @@ hudBackdrop.addEventListener('click', () => {
     ps1SnapWanted = ps1SnapToggle.checked
     syncPs1Snap()
   })
+  postFxToggle.checked = true
+  postFxToggle.addEventListener('change', () => {
+    postFx.setEnabled(postFxToggle.checked)
+  })
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
@@ -1651,11 +1912,13 @@ hudBackdrop.addEventListener('click', () => {
     const nextPs1 = computePs1Size()
     ps1Target.setSize(nextPs1.width, nextPs1.height)
     ps1PostMat.uniforms.uPs1Res.value.set(nextPs1.width, nextPs1.height)
+    postFx.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio())
   })
 
   // Initial mood & vehicle — Día + March '13 + HD por defecto para revisión ágil
   // (temporal: el arranque clásico era Atardecer + El Ánimo + PS1)
   applyTimeOfDay('day')
+  applySurfaceMode(surfaceMode)
   vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
   vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
   activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
@@ -1696,6 +1959,9 @@ hudBackdrop.addEventListener('click', () => {
   const sunOffset = new THREE.Vector3()
   const desiredCam = new THREE.Vector3()
   const desiredTarget = new THREE.Vector3()
+  const tmpCamFwd = new THREE.Vector3()
+  const tmpSunUnit = new THREE.Vector3()
+  const tmpSunWorld = new THREE.Vector3()
 
   function animate(now: number) {
     requestAnimationFrame(animate)
@@ -1837,7 +2103,7 @@ hudBackdrop.addEventListener('click', () => {
       braking,
       honkTimer: vehicle.honkTimer,
       isNight: timeOfDay === 'night',
-      isSunset: timeOfDay === 'sunset',
+      isSunset: timeOfDay === 'sunset' || timeOfDay === 'golden',
       time: timeSec
     })
 
@@ -1855,12 +2121,25 @@ hudBackdrop.addEventListener('click', () => {
     const camFocusZ = inFreeAerial ? freeCamTarget.z : vehicle.z
     skyDome.position.set(camFocusX, camFocusY, camFocusZ)
     if (timeOfDay === 'day') sunOffset.set(110, 128, 125) // Warm SE sun directly illuminating Los Arcos & Centro facades!
+    else if (timeOfDay === 'golden') sunOffset.set(162, 82, -74) // Radiant ~23° ENE Golden Hour sun (visible disc, rays & flare!)
     else if (timeOfDay === 'sunset') sunOffset.set(-185, 28, 72) // Low warm sun for long dramatic dusk shadows
     else sunOffset.set(-60, 110, -75)
 
     sunLight.position.set(camFocusX + sunOffset.x, camFocusY + sunOffset.y, camFocusZ + sunOffset.z)
     sunLight.target.position.set(camFocusX, camFocusY, camFocusZ)
     sunLight.target.updateMatrixWorld()
+
+    // Subtle drifting cloud-break sun modulation during Chubasco con claros (Sunshower)
+    if (weatherMode === 'sunshower' && timeOfDay !== 'night') {
+      const cloudPulse = THREE.MathUtils.clamp(
+        0.96 + 0.08 * Math.sin(timeSec * 0.27) + 0.04 * Math.sin(timeSec * 0.61 + 1.4),
+        0.84,
+        1.08
+      )
+      sunLight.intensity = baseSunIntensity * cloudPulse
+    } else {
+      sunLight.intensity = baseSunIntensity
+    }
 
     // Gently re-center manual chase drag when driving
     if (!dragging && Math.abs(vehicle.speed) > 1.5) {
@@ -1935,6 +2214,22 @@ hudBackdrop.addEventListener('click', () => {
     // Keep skyDome strictly centered on the active camera so distant horizon views never clip it
     skyDome.position.copy(camera.position)
 
+    // GPU rain streaks + ground splashes (0 CPU particle loops, 0 draw calls when clear)
+    if (weatherSystem) {
+      const splashGroundY = inFreeAerial
+        ? terrain.sampleY(camera.position.x, camera.position.z)
+        : vehicleElev
+      weatherSystem.update(
+        dt,
+        timeSec,
+        camera.position,
+        splashGroundY,
+        weatherMode,
+        timeOfDay,
+        skyMat.uniforms.sunDir.value
+      )
+    }
+
     // Update HUD readouts & live minimap
     const kmh = Math.round(Math.abs(vehicle.speed) * 3.6)
     speedReadout.textContent = `${kmh} km/h`
@@ -1954,8 +2249,23 @@ hudBackdrop.addEventListener('click', () => {
       renderer.setRenderTarget(null)
       renderer.render(ps1PostScene, ps1PostCamera)
     } else {
-      renderer.setRenderTarget(null)
-      renderer.render(scene, camera)
+      // Project active sun position into UV screen space for solar corona, crepuscular rays & lens flare
+      camera.getWorldDirection(tmpCamFwd)
+      tmpSunUnit.copy(skyMat.uniforms.sunDir.value).normalize()
+      const facingSun = tmpCamFwd.dot(tmpSunUnit)
+      if (facingSun > 0.12 && (timeOfDay === 'golden' || timeOfDay === 'day')) {
+        tmpSunWorld.copy(camera.position).addScaledVector(tmpSunUnit, 1200)
+        const sunProj = tmpSunWorld.project(camera)
+        const sx = sunProj.x * 0.5 + 0.5
+        const sy = sunProj.y * 0.5 + 0.5
+        const edgeX = THREE.MathUtils.clamp(1.0 - Math.max(0, Math.abs(sunProj.x) - 0.85) / 0.55, 0, 1)
+        const edgeY = THREE.MathUtils.clamp(1.0 - Math.max(0, Math.abs(sunProj.y) - 0.85) / 0.55, 0, 1)
+        const vis = THREE.MathUtils.smoothstep(facingSun, 0.15, 0.65) * edgeX * edgeY
+        postFx.setSun(sx, sy, vis, timeSec)
+      } else {
+        postFx.setSun(0.5, 0.5, 0.0, timeSec)
+      }
+      postFx.render()
     }
   }
 

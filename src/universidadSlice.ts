@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { TimeOfDay, Vec2 } from './types'
+import type { SurfaceMode, TimeOfDay, Vec2 } from './types'
 import {
   cloneDualTexture,
   registerDualTexture,
@@ -96,6 +96,8 @@ export interface UniversidadSliceWorld {
   group: THREE.Group
   ready: Promise<void>
   update: (timeSec: number, timeOfDay: TimeOfDay) => void
+  setSurfaceMode: (mode: SurfaceMode) => void
+  setWetness: (w: number) => void
 }
 
 function pointInPoly2D(px: number, pz: number, poly: Vec2[]): boolean {
@@ -939,6 +941,43 @@ export function buildUniversidadSlice(
     polygonOffsetUnits: -6
   })
 
+  const wetnessUniform = { value: 0 }
+  const attachWetPuddleShader = (mat: THREE.MeshStandardMaterial) => {
+    mat.customProgramCacheKey = () => 'univ-wet-puddle-v1'
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWetness = wetnessUniform
+      shader.vertexShader = `varying vec3 vPuddleWPos;\n` + shader.vertexShader
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vPuddleWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      )
+      shader.fragmentShader = `uniform float uWetness;\nvarying vec3 vPuddleWPos;\n` + shader.fragmentShader
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        if (uWetness > 0.01) {
+          float pd1 = sin(vPuddleWPos.x * 0.17 + vPuddleWPos.z * 0.11);
+          float pd2 = sin(vPuddleWPos.x * 0.09 - vPuddleWPos.z * 0.21 + 1.7);
+          float pd3 = cos(vPuddleWPos.x * 0.31 + vPuddleWPos.z * 0.29 + 0.6);
+          float pdMask = smoothstep(0.08, 0.58, (pd1 * 0.45 + pd2 * 0.35 + pd3 * 0.20) * 0.5 + 0.5);
+          diffuseColor.rgb *= mix(1.0, 0.70, pdMask * uWetness * 0.68);
+        }`
+      )
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if (uWetness > 0.01) {
+          float pr1 = sin(vPuddleWPos.x * 0.17 + vPuddleWPos.z * 0.11);
+          float pr2 = sin(vPuddleWPos.x * 0.09 - vPuddleWPos.z * 0.21 + 1.7);
+          float pr3 = cos(vPuddleWPos.x * 0.31 + vPuddleWPos.z * 0.29 + 0.6);
+          float prMask = smoothstep(0.08, 0.58, (pr1 * 0.45 + pr2 * 0.35 + pr3 * 0.20) * 0.5 + 0.5);
+          roughnessFactor = mix(roughnessFactor, 0.36, prMask * uWetness * 0.60);
+        }`
+      )
+    }
+  }
+
   const roadMat = new THREE.MeshStandardMaterial({
     map: createRoadAlbedoTexture(),
     normalMap: cloneDualTexture(pbrLib.asphalt.normalMap, 2, 4),
@@ -951,10 +990,12 @@ export function buildUniversidadSlice(
     polygonOffsetFactor: -5,
     polygonOffsetUnits: -5
   })
+  attachWetPuddleShader(roadMat)
 
   const bridgeRoadMat = roadMat.clone()
   bridgeRoadMat.polygonOffsetFactor = -7
   bridgeRoadMat.polygonOffsetUnits = -7
+  attachWetPuddleShader(bridgeRoadMat)
 
   const crosswalkMat = new THREE.MeshStandardMaterial({
     map: createCrosswalkTexture(),
@@ -1477,6 +1518,51 @@ export function buildUniversidadSlice(
   const lampEmissiveMats: THREE.MeshStandardMaterial[] = []
   let lastMood: TimeOfDay | null = null
 
+  const roadDryCol = new THREE.Color('#ffffff')
+  const roadWetCol = new THREE.Color('#5a626e')
+  const cycleDryCol = new THREE.Color('#ffffff')
+  const cycleWetCol = new THREE.Color('#7a9e82')
+  const paverDryCol = new THREE.Color('#dad1c2')
+  const paverWetCol = new THREE.Color('#8f887c')
+  const lawnDryCol = new THREE.Color('#dce2cc')
+  const lawnWetCol = new THREE.Color('#97ab84')
+
+  const setWetness = (rawW: number) => {
+    const w = Math.max(0, Math.min(1, rawW))
+    wetnessUniform.value = w
+
+    // Dark wet charcoal asphalt + stronger aggregate normal relief breaks up glare into silky grain
+    roadMat.color.copy(roadDryCol).lerp(roadWetCol, w)
+    roadMat.roughness = 0.82 + (0.60 - 0.82) * w
+    roadMat.metalness = 0.05 + (0.04 - 0.05) * w
+    roadMat.envMapIntensity = 0.65 + (0.86 - 0.65) * w
+    const nScale = 0.55 + (0.98 - 0.55) * w
+    roadMat.normalScale.set(nScale, nScale)
+
+    bridgeRoadMat.color.copy(roadMat.color)
+    bridgeRoadMat.roughness = roadMat.roughness
+    bridgeRoadMat.metalness = roadMat.metalness
+    bridgeRoadMat.envMapIntensity = roadMat.envMapIntensity
+    bridgeRoadMat.normalScale.set(nScale, nScale)
+
+    cyclewayMat.color.copy(cycleDryCol).lerp(cycleWetCol, w)
+    cyclewayMat.roughness = 0.82 + (0.52 - 0.82) * w
+    cyclewayMat.metalness = 0.03 + (0.05 - 0.03) * w
+    cyclewayMat.envMapIntensity = 0.60 + (1.05 - 0.60) * w
+
+    paverMat.color.copy(paverDryCol).lerp(paverWetCol, w)
+    paverMat.roughness = 0.86 + (0.56 - 0.86) * w
+    paverMat.metalness = 0.02 + (0.04 - 0.02) * w
+    paverMat.envMapIntensity = 0.55 + (1.02 - 0.55) * w
+
+    parkLawnMat.color.copy(lawnDryCol).lerp(lawnWetCol, w)
+    parkLawnMat.roughness = 0.94 + (0.68 - 0.94) * w
+  }
+  const setSurfaceMode = (mode: SurfaceMode) => {
+    setWetness(mode === 'damp' ? 0.55 : 0.0)
+  }
+  setWetness(0)
+
   const applyMood = (timeOfDay: TimeOfDay) => {
     if (timeOfDay === 'day') {
       waterMat.color.set('#2f4727')
@@ -1484,6 +1570,12 @@ export function buildUniversidadSlice(
       lampHaloMat.opacity = 0.0
       for (const m of lampEmissiveMats) m.emissiveIntensity = 0.08
       for (const p of lampLights) p.intensity = 0
+    } else if (timeOfDay === 'golden') {
+      waterMat.color.set('#395232')
+      waterMat.envMapIntensity = 0.92
+      lampHaloMat.opacity = 0.28
+      for (const m of lampEmissiveMats) m.emissiveIntensity = 1.05
+      for (const p of lampLights) p.intensity = 5.5
     } else if (timeOfDay === 'sunset') {
       waterMat.color.set('#303627')
       waterMat.envMapIntensity = 0.72
@@ -1625,5 +1717,5 @@ export function buildUniversidadSlice(
     }
   }
 
-  return { group, ready, update }
+  return { group, ready, update, setSurfaceMode, setWetness }
 }

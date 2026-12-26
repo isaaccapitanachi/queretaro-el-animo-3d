@@ -1,4 +1,4 @@
-import type { TimeOfDay, VehicleId } from './types'
+import type { TimeOfDay, VehicleId, WeatherMode } from './types'
 
 export class AnimoAudio {
   private ctx: AudioContext | null = null
@@ -7,6 +7,8 @@ export class AnimoAudio {
   private engineGain: GainNode | null = null
   private ambientGain: GainNode | null = null
   private ambientFilter: BiquadFilterNode | null = null
+  private rainGain: GainNode | null = null
+  private weather: WeatherMode = 'clear'
   private muted = false
   private started = false
   private chirpCooldown = 3.5
@@ -86,6 +88,43 @@ export class AnimoAudio {
 
     this.ambientFilter = ambFilter
     this.ambientGain = ambGain
+
+    // --- 3. Cozy Soft Sunshower Rain Bed (bandpass-filtered noise, silent when clear/muted) ---
+    const rainBuf = this.ctx.createBuffer(1, sr * 3, sr)
+    const rch = rainBuf.getChannelData(0)
+    let rLast = 0
+    for (let i = 0; i < rch.length; i++) {
+      const w = Math.random() * 2 - 1
+      rLast = 0.72 * rLast + w * 0.28
+      const patter = Math.random() > 0.9965 ? (Math.random() * 2 - 1) * 0.85 : 0
+      rch[i] = rLast * 0.9 + w * 0.22 + patter * 0.35
+    }
+    const rainSrc = this.ctx.createBufferSource()
+    rainSrc.buffer = rainBuf
+    rainSrc.loop = true
+
+    const rainFilter = this.ctx.createBiquadFilter()
+    rainFilter.type = 'bandpass'
+    rainFilter.frequency.value = 1480
+    rainFilter.Q.value = 0.48
+
+    const rainGain = this.ctx.createGain()
+    rainGain.gain.value = !this.muted && this.weather === 'sunshower' ? 0.032 : 0.0
+
+    rainSrc.connect(rainFilter)
+    rainFilter.connect(rainGain)
+    rainGain.connect(this.ctx.destination)
+    rainSrc.start()
+
+    this.rainGain = rainGain
+  }
+
+  public setWeather(mode: WeatherMode) {
+    this.weather = mode
+    if (this.ctx && this.rainGain) {
+      const target = !this.muted && mode === 'sunshower' ? 0.032 : 0.0
+      this.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.45)
+    }
   }
 
   public setMuted(m: boolean) {
@@ -97,6 +136,9 @@ export class AnimoAudio {
       }
       if (this.ambientGain) {
         this.ambientGain.gain.setTargetAtTime(m ? 0 : 0.042, now, 0.08)
+      }
+      if (this.rainGain) {
+        this.rainGain.gain.setTargetAtTime(!m && this.weather === 'sunshower' ? 0.032 : 0.0, now, 0.14)
       }
     }
   }
@@ -183,7 +225,7 @@ export class AnimoAudio {
     this.engineGain.gain.setTargetAtTime(vol, now, 0.08)
 
     if (this.ambientGain && this.ambientFilter) {
-      const todMult = timeOfDay === 'night' ? 0.55 : timeOfDay === 'sunset' ? 0.88 : 1.0
+      const todMult = timeOfDay === 'night' ? 0.55 : timeOfDay === 'sunset' ? 0.88 : timeOfDay === 'golden' ? 0.96 : 1.0
       const windSwirl = Math.sin(now * 0.35) * 55 + Math.sin(now * 0.13) * 35
       this.ambientFilter.frequency.setTargetAtTime(300 + speedAbs * 7.5 + windSwirl, now, 0.2)
       this.ambientGain.gain.setTargetAtTime((0.036 + rpmFactor * 0.022) * todMult, now, 0.18)

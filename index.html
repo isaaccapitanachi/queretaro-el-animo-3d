@@ -168,8 +168,14 @@
         </div>
         <div class="submenu-options">
           <button type="button" class="submenu-option seg-btn" data-time="day" title="Día soleado">Día</button>
-          <button type="button" class="submenu-option seg-btn active" data-time="sunset" title="Atardecer morado-naranja sobre cantera rosa">Atardecer</button>
+          <button type="button" class="submenu-option seg-btn" data-time="golden" title="Hora dorada (Atardecer v2): sol bajo cálido, sombras legibles y ambiente equilibrado">Hora dorada</button>
+          <button type="button" class="submenu-option seg-btn active" data-time="sunset" title="Atardecer clásico morado-naranja sobre cantera rosa">Atardecer clásico</button>
           <button type="button" class="submenu-option seg-btn" data-time="night" title="Noche violeta con Los Arcos iluminados">Noche</button>
+        </div>
+        <div class="controls-section-label">Clima</div>
+        <div class="submenu-options">
+          <button type="button" class="submenu-option seg-btn active" data-weather="clear" title="Cielo despejado">Despejado</button>
+          <button type="button" class="submenu-option seg-btn" data-weather="sunshower" title="Chubasco con claros (Sunshower): nubes tormentosas parciales, rayos de sol, lluvia y pavimento mojado">Chubasco</button>
         </div>
       </div>
       <div class="submenu-card" data-card="camera" hidden>
@@ -193,6 +199,16 @@
           <button type="button" class="submenu-option seg-btn active" data-render="ps1" title="Render retro PS1 640×360 con NearestFilter (P)">PS1</button>
           <button type="button" class="submenu-option seg-btn" data-render="hd" title="Render nítido HD original (P)">HD</button>
         </div>
+        <div class="controls-section-label">Superficie vial</div>
+        <div class="submenu-options">
+          <button type="button" class="submenu-option seg-btn active" data-surface="dry" title="Asfalto seco con rugosidad mate">Seco</button>
+          <button type="button" class="submenu-option seg-btn" data-surface="damp" title="Asfalto húmedo con reflejos suaves del cielo y farolas">Húmedo</button>
+        </div>
+        <label class="controls-toggle compact">
+          <span>Bloom + Halation (HD)</span>
+          <input type="checkbox" id="toggle-postfx" checked />
+          <span class="toggle-track" aria-hidden="true"></span>
+        </label>
       </div>
       <div class="submenu-card" data-card="spots" hidden>
         <div class="submenu-head">

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { CityData, UrbanLabPilotData, Vec2 } from './types'
+import type { CityData, SurfaceMode, UrbanLabPilotData, Vec2 } from './types'
 import {
   bqLoc,
   createGroundGeometryWithBQHole,
@@ -56,6 +56,8 @@ export interface CityWorld {
   lampGlowMat: THREE.MeshStandardMaterial
   aqueductGlowMat: THREE.MeshStandardMaterial
   aqueductLights: THREE.PointLight[]
+  setSurfaceMode: (mode: SurfaceMode) => void
+  setWetness: (w: number) => void
   resolveCollision: (x: number, z: number, radius: number) => { x: number; z: number; hit: boolean; hitBoundary: boolean }
   getNearestDistrict: (x: number, z: number) => string
   getStreetAt: (x: number, z: number) => string
@@ -1025,7 +1027,10 @@ function buildBuildingsMeshes(
   return { wallsMesh, roofsMesh, corniceMesh, buildingMat }
 }
 
-function buildRoadsMeshes(data: CityData, sampleY: (x: number, z: number) => number): THREE.Group {
+function buildRoadsMeshes(
+  data: CityData,
+  sampleY: (x: number, z: number) => number
+): { group: THREE.Group; setSurfaceMode: (mode: SurfaceMode) => void; setWetness: (w: number) => void } {
   const group = new THREE.Group()
 
   const majorPos: number[] = []
@@ -1153,10 +1158,50 @@ function buildRoadsMeshes(data: CityData, sampleY: (x: number, z: number) => num
     return m
   }
 
-  group.add(makeMesh(curbPos, 0xede3d5, 0.94, -1, getPs1SidewalkTexture(), 4.2)) // Weathered stone sidewalk curbs
-  group.add(makeMesh(majorPos, 0xe4e8ee, 0.90, -3, getPs1AsphaltTexture(), 6.5)) // Grainy asphalt avenues
-  group.add(makeMesh(minorPos, 0xe8dfd3, 0.92, -2, getPs1AdoquinTexture(), 4.4)) // Historic adoquín streets
-  group.add(makeMesh(pedPos, 0xeee0cc, 0.90, -2, getPs1SidewalkTexture(), 3.8))  // Centro cantera walkways
+  const curbMesh = makeMesh(curbPos, 0xede3d5, 0.94, -1, getPs1SidewalkTexture(), 4.2) // Weathered stone sidewalk curbs
+  const majorMesh = makeMesh(majorPos, 0xe4e8ee, 0.90, -3, getPs1AsphaltTexture(), 6.5) // Grainy asphalt avenues
+  const minorMesh = makeMesh(minorPos, 0xe8dfd3, 0.92, -2, getPs1AdoquinTexture(), 4.4) // Historic adoquín streets
+  const pedMesh = makeMesh(pedPos, 0xeee0cc, 0.90, -2, getPs1SidewalkTexture(), 3.8) // Centro cantera walkways
+  group.add(curbMesh, majorMesh, minorMesh, pedMesh)
+
+  const curbMat = curbMesh.material as THREE.MeshStandardMaterial
+  const majorMat = majorMesh.material as THREE.MeshStandardMaterial
+  const minorMat = minorMesh.material as THREE.MeshStandardMaterial
+  const pedMat = pedMesh.material as THREE.MeshStandardMaterial
+
+  const curbDryCol = new THREE.Color('#ede3d5')
+  const curbWetCol = new THREE.Color('#9e978d')
+  const majorDryCol = new THREE.Color('#e4e8ee')
+  const majorWetCol = new THREE.Color('#5f6875')
+  const minorDryCol = new THREE.Color('#e8dfd3')
+  const minorWetCol = new THREE.Color('#847f78')
+  const pedDryCol = new THREE.Color('#eee0cc')
+  const pedWetCol = new THREE.Color('#948a7a')
+
+  const setWetness = (rawW: number) => {
+    const w = Math.max(0, Math.min(1, rawW))
+    majorMat.color.copy(majorDryCol).lerp(majorWetCol, w)
+    majorMat.roughness = 0.90 + (0.64 - 0.90) * w
+    majorMat.metalness = 0.03 + (0.03 - 0.03) * w
+    majorMat.envMapIntensity = 0.55 + (0.82 - 0.55) * w
+
+    minorMat.color.copy(minorDryCol).lerp(minorWetCol, w)
+    minorMat.roughness = 0.92 + (0.66 - 0.92) * w
+    minorMat.metalness = 0.03 + (0.03 - 0.03) * w
+    minorMat.envMapIntensity = 0.50 + (0.78 - 0.50) * w
+
+    curbMat.color.copy(curbDryCol).lerp(curbWetCol, w)
+    curbMat.roughness = 0.94 + (0.72 - 0.94) * w
+    curbMat.envMapIntensity = 0.45 + (0.72 - 0.45) * w
+
+    pedMat.color.copy(pedDryCol).lerp(pedWetCol, w)
+    pedMat.roughness = 0.90 + (0.66 - 0.90) * w
+    pedMat.envMapIntensity = 0.48 + (0.78 - 0.48) * w
+  }
+  const setSurfaceMode = (mode: SurfaceMode) => {
+    setWetness(mode === 'damp' ? 0.55 : 0.0)
+  }
+  setWetness(0)
 
   const dashGeo = new THREE.BufferGeometry()
   dashGeo.setAttribute('position', new THREE.Float32BufferAttribute(dashPos, 3))
@@ -1170,7 +1215,7 @@ function buildRoadsMeshes(data: CityData, sampleY: (x: number, z: number) => num
   })
   group.add(new THREE.Mesh(dashGeo, dashMat))
 
-  return group
+  return { group, setSurfaceMode, setWetness }
 }
 
 function buildParksMesh(data: CityData, sampleY: (x: number, z: number) => number): THREE.Group {
@@ -1256,8 +1301,34 @@ function buildParksMesh(data: CityData, sampleY: (x: number, z: number) => numbe
     return m
   }
 
-  if (grassPos.length) group.add(makeFlat(grassPos, 0xd8e8cc, 0.96, getPs1GrassTexture(), 6.5))
-  if (plazaPos.length) group.add(makeFlat(plazaPos, 0xf0e4d4, 0.88, getPs1SidewalkTexture(), 4.5))
+  const grassDryCol = new THREE.Color('#d8e8cc')
+  const grassWetCol = new THREE.Color('#a4ba94')
+  const plazaDryCol = new THREE.Color('#f0e4d4')
+  const plazaWetCol = new THREE.Color('#c2b5a2')
+  let grassMat: THREE.MeshStandardMaterial | null = null
+  let plazaMat: THREE.MeshStandardMaterial | null = null
+  if (grassPos.length) {
+    const m = makeFlat(grassPos, 0xd8e8cc, 0.96, getPs1GrassTexture(), 6.5)
+    grassMat = m.material as THREE.MeshStandardMaterial
+    group.add(m)
+  }
+  if (plazaPos.length) {
+    const m = makeFlat(plazaPos, 0xf0e4d4, 0.88, getPs1SidewalkTexture(), 4.5)
+    plazaMat = m.material as THREE.MeshStandardMaterial
+    group.add(m)
+  }
+  group.userData.setParkWetness = (w: number) => {
+    const c = Math.max(0, Math.min(1, w))
+    if (grassMat) {
+      grassMat.color.copy(grassDryCol).lerp(grassWetCol, c)
+      grassMat.roughness = 0.96 + (0.70 - 0.96) * c
+    }
+    if (plazaMat) {
+      plazaMat.color.copy(plazaDryCol).lerp(plazaWetCol, c)
+      plazaMat.roughness = 0.88 + (0.52 - 0.88) * c
+      plazaMat.envMapIntensity = 0.45 + (1.05 - 0.45) * c
+    }
+  }
 
   return group
 }
@@ -2979,9 +3050,9 @@ export function buildCity(
   group.add(parksGroup)
   const alameda = buildAlamedaHidalgo(canteraTex, colliders, sampleY)
   group.add(alameda.group)
-  const roadsGroup = buildRoadsMeshes(data, sampleY)
-  roadsGroup.userData.noPs1Snap = true
-  group.add(roadsGroup)
+  const roads = buildRoadsMeshes(data, sampleY)
+  roads.group.userData.noPs1Snap = true
+  group.add(roads.group)
 
   const acueducto = buildAcueducto(data, rubbleTex, quoinTex, colliders, sampleY)
   group.add(acueducto.group)
@@ -3340,12 +3411,20 @@ export function buildCity(
     return getNearestZone(x, z).split('·')[0].trim()
   }
 
+  const setWetness = (w: number) => {
+    roads.setWetness(w)
+    const parkFn = parksGroup.userData.setParkWetness as ((v: number) => void) | undefined
+    if (parkFn) parkFn(w)
+  }
+
   return {
     group,
     buildingMat,
     lampGlowMat: foliage.lampGlowMat,
     aqueductGlowMat: acueducto.glowMat,
     aqueductLights: acueducto.lights,
+    setSurfaceMode: (mode: SurfaceMode) => setWetness(mode === 'damp' ? 0.55 : 0),
+    setWetness,
     resolveCollision,
     getNearestDistrict,
     getStreetAt

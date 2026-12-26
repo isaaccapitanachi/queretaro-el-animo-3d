@@ -1575,20 +1575,21 @@ export function createLivingWorld(
 
   const update: LivingWorld['update'] = (dt, timeSec, playerX, playerZ, timeOfDay) => {
     const isNight = timeOfDay === 'night'
+    const isGolden = timeOfDay === 'golden'
     const isSunset = timeOfDay === 'sunset'
-    const hlVal = isNight ? 2.6 : isSunset ? 1.2 : 0.2
-    const tlVal = isNight ? 1.8 : isSunset ? 0.9 : 0.3
-    const taxiSignVal = isNight ? 1.8 : isSunset ? 1.15 : 0.35
-    const amberVal = isNight ? 1.6 : isSunset ? 1.0 : 0.35
-    const routeVal = isNight ? 1.8 : isSunset ? 1.25 : 0.6
-    const xmasBase = isNight ? 2.1 : isSunset ? 1.35 : 0.4
+    const hlVal = isNight ? 2.6 : isSunset ? 1.2 : isGolden ? 0.72 : 0.2
+    const tlVal = isNight ? 1.8 : isSunset ? 0.9 : isGolden ? 0.65 : 0.3
+    const taxiSignVal = isNight ? 1.8 : isSunset ? 1.15 : isGolden ? 0.75 : 0.35
+    const amberVal = isNight ? 1.6 : isSunset ? 1.0 : isGolden ? 0.68 : 0.35
+    const routeVal = isNight ? 1.8 : isSunset ? 1.25 : isGolden ? 0.92 : 0.6
+    const xmasBase = isNight ? 2.1 : isSunset ? 1.35 : isGolden ? 0.85 : 0.4
 
     // Update Distrito Alameda GLB + annex emissive materials cleanly once per frame
-    const gmWinVal = isNight ? 1.45 : isSunset ? 0.85 : 0.12
-    const gmSignVal = isNight ? 1.6 : isSunset ? 0.95 : 0.25
-    const gmLampVal = isNight ? 2.2 : isSunset ? 1.2 : 0.15
-    const stGlowVal = isNight ? 1.4 : isSunset ? 0.85 : 0.12
-    const stLightVal = isNight ? 2.8 : isSunset ? 1.6 : 0.2
+    const gmWinVal = isNight ? 1.45 : isSunset ? 0.85 : isGolden ? 0.38 : 0.12
+    const gmSignVal = isNight ? 1.6 : isSunset ? 0.95 : isGolden ? 0.52 : 0.25
+    const gmLampVal = isNight ? 2.2 : isSunset ? 1.2 : isGolden ? 0.68 : 0.15
+    const stGlowVal = isNight ? 1.4 : isSunset ? 0.85 : isGolden ? 0.36 : 0.12
+    const stLightVal = isNight ? 2.8 : isSunset ? 1.6 : isGolden ? 0.78 : 0.2
     for (const m of gmHandle.windowGlowMats) m.emissiveIntensity = gmWinVal
     for (const m of gmHandle.signMats) m.emissiveIntensity = gmSignVal
     for (const m of gmHandle.lampGlowMats) m.emissiveIntensity = gmLampVal
@@ -1607,7 +1608,7 @@ export function createLivingWorld(
       for (const m of pool.amberLights) m.emissiveIntensity = amberVal
       for (const m of pool.routeSigns) m.emissiveIntensity = routeVal
       for (let xi = 0; xi < pool.xmasLights.length; xi++) {
-        const twinkle = isNight || isSunset
+        const twinkle = isNight || isSunset || isGolden
           ? 0.78 + 0.34 * Math.sin(timeSec * 4.2 + xi * 1.65)
           : 1.0
         pool.xmasLights[xi].emissiveIntensity = xmasBase * twinkle

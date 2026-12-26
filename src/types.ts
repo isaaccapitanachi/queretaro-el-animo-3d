@@ -51,7 +51,9 @@ export interface CityData {
   landmarks: Landmarks
 }
 
-export type TimeOfDay = 'day' | 'sunset' | 'night'
+export type TimeOfDay = 'day' | 'golden' | 'sunset' | 'night'
+export type WeatherMode = 'clear' | 'sunshower'
+export type SurfaceMode = 'dry' | 'damp'
 export type CameraMode = 'chase' | 'front' | 'hood' | 'orbit'
 export type VehicleId = 'animo' | 'march' | 'qrobus'
 

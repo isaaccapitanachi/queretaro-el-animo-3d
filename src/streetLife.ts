@@ -1916,10 +1916,11 @@ export function buildStreetLife(
     walkers.update(dt, timeSec)
 
     const isDay = timeOfDay === 'day'
+    const isGolden = timeOfDay === 'golden'
     const isSunset = timeOfDay === 'sunset'
     const pulse = 0.94 + Math.sin(timeSec * 2.4) * 0.06
 
-    // Sunset & night warm lighting reactivity
+    // Golden hour, sunset & night warm lighting reactivity
     if (isDay) {
       if (lastMode !== 'day') {
         stalls.bulbMat.emissiveIntensity = 0.14
@@ -1928,6 +1929,13 @@ export function buildStreetLife(
         if (stalls.glowMesh) stalls.glowMesh.visible = false
         overhead.festoonBulbMat.emissiveIntensity = 0.16
       }
+    } else if (isGolden) {
+      stalls.bulbMat.emissiveIntensity = 0.95 * pulse
+      stalls.bannerMat.emissiveIntensity = 0.18
+      stalls.canopyMat.emissiveIntensity = 0.12
+      if (stalls.glowMesh) stalls.glowMesh.visible = true
+      stalls.glowMat.opacity = 0.14
+      overhead.festoonBulbMat.emissiveIntensity = 1.05 * pulse
     } else if (isSunset) {
       stalls.bulbMat.emissiveIntensity = 1.65 * pulse
       stalls.bannerMat.emissiveIntensity = 0.34
