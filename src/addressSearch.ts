@@ -29,10 +29,10 @@ export interface SearchOutput {
 }
 
 // Exact playable perimeter matching city.ts resolveCollision
-const PLAYABLE_X_MIN = -1540
-const PLAYABLE_X_MAX = 1780
-const PLAYABLE_Z_MIN = -1010
-const PLAYABLE_Z_MAX = 1150
+const PLAYABLE_X_MIN = -1600
+const PLAYABLE_X_MAX = 1860
+const PLAYABLE_Z_MIN = -1020
+const PLAYABLE_Z_MAX = 1160
 const BOUNDS_MARGIN = 12
 
 const RECENT_STORAGE_KEY = 'q3d_recent_addresses_v1'

@@ -1873,8 +1873,8 @@ hudBackdrop.addEventListener('click', () => {
         const camFwdZ = -Math.cos(orbitYaw)
         const camRightX = Math.cos(orbitYaw)
         const camRightZ = -Math.sin(orbitYaw)
-        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x - (camRightX * dx - camFwdX * dy) * panScale, -1620, 1900)
-        freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z - (camRightZ * dx - camFwdZ * dy) * panScale, -1080, 1240)
+        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x - (camRightX * dx - camFwdX * dy) * panScale, -1680, 1940)
+        freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z - (camRightZ * dx - camFwdZ * dy) * panScale, -1100, 1240)
       } else {
         orbitYaw -= dx * 0.0065
         orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, 0.14, 1.42)
@@ -2056,8 +2056,8 @@ hudBackdrop.addEventListener('click', () => {
         const mvLen = Math.hypot(mvX, mvZ) || 1
         mvX /= mvLen
         mvZ /= mvLen
-        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x + mvX * panSpeed * dt, -1620, 1900)
-        freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z + mvZ * panSpeed * dt, -1080, 1240)
+        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x + mvX * panSpeed * dt, -1680, 1940)
+        freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z + mvZ * panSpeed * dt, -1100, 1240)
       }
       const targetGroundY = terrain.sampleY(freeCamTarget.x, freeCamTarget.z) + 3.0
       freeCamTarget.y = THREE.MathUtils.lerp(freeCamTarget.y, targetGroundY, Math.min(1, dt * 8.0))

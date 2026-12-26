@@ -3027,8 +3027,9 @@ function buildDistantHorizon(sampleY: (x: number, z: number) => number): THREE.G
     const rad = 1480 + Math.pow(r2, 0.85) * 1450
     const x = Math.cos(ang) * rad
     const z = Math.sin(ang) * rad
-    // Stay strictly outside the playable built city box (incl. Av. Universidad slice at x = -1538)
-    if (x > -1640 && x < 1760 && z > -980 && z < 1120) continue
+    // Stay strictly outside the playable built city box (perimeter
+    // x [-1600, 1860], z [-1020, 1160] + ~80 m, incl. Av. Universidad slice)
+    if (x > -1680 && x < 1940 && z > -1100 && z < 1240) continue
     const w = 18 + r3 * 36
     const d = 14 + r4 * 30
     const tier = r2 < 0.72 ? 1 + Math.floor(r3 * 2) : 2 + Math.floor(r4 * 3)
@@ -3308,6 +3309,42 @@ export function buildCity(
       }
     }
   }
+  // Universidad slice carriageways + vehicular bridge decks are rendered from
+  // slice data, not OSM: register them as drivable too, or strict containment
+  // snaps the car back to the shorter OSM axes (invisible wall at the west end
+  // of Av. Universidad, where OSM lines stop ~12-140 m short of the slice).
+  if (aerialOpts?.universidadSlice) {
+    const slice = aerialOpts.universidadSlice
+    const addDrivablePolyline = (pts: [number, number][], hw: number) => {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [x1, z1] = pts[i]
+        const [x2, z2] = pts[i + 1]
+        const seg: DrivableSeg = { x1, z1, x2, z2, hw }
+        const x0 = Math.floor((Math.min(x1, x2) - hw) / DCELL)
+        const x1c = Math.floor((Math.max(x1, x2) + hw) / DCELL)
+        const z0 = Math.floor((Math.min(z1, z2) - hw) / DCELL)
+        const z1c = Math.floor((Math.max(z1, z2) + hw) / DCELL)
+        for (let gx = x0; gx <= x1c; gx++) {
+          for (let gz = z0; gz <= z1c; gz++) {
+            const key = `${gx},${gz}`
+            let arr = drivableGrid.get(key)
+            if (!arr) {
+              arr = []
+              drivableGrid.set(key, arr)
+            }
+            arr.push(seg)
+          }
+        }
+      }
+    }
+    const sliceRoadHw = slice.crossSection.roadHalfW + 1.3
+    addDrivablePolyline(slice.northRoad, sliceRoadHw)
+    addDrivablePolyline(slice.southRoad, sliceRoadHw)
+    for (const bridge of slice.bridges) {
+      if (bridge.kind !== 'vehicular') continue
+      addDrivablePolyline(bridge.pts, bridge.width * 0.44 + 1.2)
+    }
+  }
   // Safe landmark/spawn aprons so all 10 teleport spots remain smoothly drivable onto nearby streets
   const safeAprons: [number, number, number][] = [
     [503.0, -5.0, 24],      // Mirador de los Arcos
@@ -3466,15 +3503,18 @@ export function buildCity(
       }
     }
 
-    // Constructed playable perimeter, expanded to cover every UrbanLab pilot
-    // (union of generated footprints: x [-1499, 1730], z [-965, 1105]) plus
-    // ~40-50 m so the surrounding streets stay drivable. The previous walls
-    // (x [-1240, 1500] z [-650, 845] with SE cut, then x [-1540, 1600]
-    // z [-920, 1150]) blocked driving inside areas already built.
+    // Constructed playable perimeter, audited against every developed zone
+    // (UrbanLab pilots union x [-1499, 1730] z [-965, 1105]; OSM buildings to
+    // x 1803; Universidad slice to x -1541) plus ~55-60 m so surrounding
+    // streets stay drivable. The previous wall (x [-1540, 1780], z [-1010,
+    // 1150]) touched the slice's west end — Ezequiel Montes bridge starts at
+    // x -1541.3, OUTSIDE it — and left only 23 m to the farthest east OSM
+    // building. Walls before that ([-1240, 1500] z [-650, 845] with SE cut,
+    // then [-1540, 1600] z [-920, 1150]) also blocked driving inside built areas.
     const preX = rx
     const preZ = rz
-    rx = Math.max(-1540, Math.min(1780, rx))
-    rz = Math.max(-1010, Math.min(1150, rz))
+    rx = Math.max(-1600, Math.min(1860, rx))
+    rz = Math.max(-1020, Math.min(1160, rz))
     const hitBoundary = rx !== preX || rz !== preZ
 
     return { x: rx, z: rz, hit, hitBoundary }
