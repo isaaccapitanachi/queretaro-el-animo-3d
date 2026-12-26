@@ -800,12 +800,12 @@ async function init() {
   //     heading up toward Blvd. Bernardo Quintana / Milenio (not by El Tanque).
   //  2) Ezequiel Montes × Av. Universidad junction, eastbound on the south
   //     carriageway (Av. Universidad Oriente, oneway east).
-  //  3) Alameda on the Gómez Morín side: Av. Luis Pasteur Sur southbound
-  //     carriageway beside the complex (oneway south).
+  //  3) Alameda on the Gómez Morín side: Av. Constituyentes eastbound
+  //     carriageway in front of the complex (oneway east).
   const START_SPOTS = [
     { id: 'arcos-inicio', x: 645, z: 124, yaw: yawTo(78, -58) },
     { id: 'ezequiel-universidad', x: -1482.0, z: -445.22, yaw: -1.0111 },
-    { id: 'alameda-gomez-morin', x: -66, z: 735, yaw: yawTo(28, 77) }
+    { id: 'alameda-gomez-morin', x: -123, z: 687, yaw: yawTo(40, -15) }
   ]
   let startSpotIdx = 0
   try {
