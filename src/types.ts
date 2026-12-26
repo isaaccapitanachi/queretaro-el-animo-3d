@@ -132,6 +132,26 @@ export interface QrobusStopsData {
   stops: QrobusStop[]
 }
 
+/** Centro Histórico temple/monument identification (scripts/build_monumentos_centro.py). */
+export interface CentroMonumento {
+  name: string
+  kind: 'templo' | 'inmueble' | 'fuente' | 'monumento' | string
+  x: number
+  z: number
+  osmType?: string
+  osmId?: number
+  buildingIndex?: number | null
+  status?: string
+  heroCandidate?: boolean
+  aliases?: string[]
+}
+
+export interface CentroMonumentosData {
+  source?: string
+  count?: number
+  monuments: CentroMonumento[]
+}
+
 export interface UrbanLabBuilding {
   p: Vec2[]
   holes?: Vec2[][]

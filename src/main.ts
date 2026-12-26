@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import './style.css'
-import type { CameraMode, CityData, DenueData, PlayerVehicle, QrobusStopsData, SurfaceMode, TeleportSpot, TimeOfDay, UrbanLabPilotData, VehicleId, WeatherMode } from './types'
+import type { CameraMode, CentroMonumentosData, CityData, DenueData, PlayerVehicle, QrobusStopsData, SurfaceMode, TeleportSpot, TimeOfDay, UrbanLabPilotData, VehicleId, WeatherMode } from './types'
 import { createAnimoTruck } from './truck'
 import { createNissanMarch } from './march'
 import { createPlayableQroBus } from './qrobus'
@@ -91,10 +91,11 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, urbanlabAlamedaResp, urbanlabNororienteResp, urbanlabEzequielResp, universidadSliceResp, groundTex, pbrLib] = await Promise.all([
+  const [resp, denueResp, qrobusStopsResp, monumentosResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, urbanlabAlamedaResp, urbanlabNororienteResp, urbanlabEzequielResp, universidadSliceResp, groundTex, pbrLib] = await Promise.all([
     fetch('./data/queretaro.json'),
     fetch('./data/denue_queretaro.json').catch(() => null),
     fetch('./data/qrobus_stops.json').catch(() => null),
+    fetch('./data/monumentos_centro.json').catch(() => null),
     fetch('./data/queretaro_dem.json').catch(() => null),
     fetch('./data/queretaro_heights.json').catch(() => null),
     fetch('./data/queretaro_roof_colors.json').catch(() => null),
@@ -119,6 +120,8 @@ async function init() {
   const denueData = denueResp && denueResp.ok ? ((await denueResp.json()) as DenueData) : null
   const qrobusStopsData =
     qrobusStopsResp && qrobusStopsResp.ok ? ((await qrobusStopsResp.json()) as QrobusStopsData) : null
+  const monumentosData =
+    monumentosResp && monumentosResp.ok ? ((await monumentosResp.json()) as CentroMonumentosData) : null
   const demData = demResp && demResp.ok ? ((await demResp.json()) as DemData) : null
   const heightsData = heightsResp && heightsResp.ok ? ((await heightsResp.json()) as BuildingHeightsData) : null
   const roofsData = roofsResp && roofsResp.ok ? ((await roofsResp.json()) as { colors?: string[] }) : null
@@ -1220,6 +1223,7 @@ async function init() {
     spotShortLabels,
     denueData,
     qrobusStopsData,
+    monumentosData,
     getStreetAt: city.getStreetAt
   })
 

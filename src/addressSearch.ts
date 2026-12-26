@@ -1,4 +1,4 @@
-import type { CityData, DenueData, QrobusStopsData, TeleportSpot, Vec2 } from './types'
+import type { CentroMonumentosData, CityData, DenueData, QrobusStopsData, TeleportSpot, Vec2 } from './types'
 
 export type AddressResultKind = 'recent' | 'spot' | 'address' | 'intersection' | 'street' | 'landmark' | 'business' | 'stop'
 
@@ -165,9 +165,10 @@ export function createAddressSearchEngine(opts: {
   spotShortLabels: Record<string, string>
   denueData: DenueData | null
   qrobusStopsData: QrobusStopsData | null
+  monumentosData?: CentroMonumentosData | null
   getStreetAt: (x: number, z: number) => string
 }): AddressSearchEngine {
-  const { cityData, spots, spotShortLabels, denueData, qrobusStopsData, getStreetAt } = opts
+  const { cityData, spots, spotShortLabels, denueData, qrobusStopsData, monumentosData, getStreetAt } = opts
   const { lat: lat0, lon: lon0 } = cityData.origin
   const mLat = 111320.0
   const mLon = 111320.0 * Math.cos((lat0 * Math.PI) / 180)
@@ -361,6 +362,36 @@ export function createAddressSearchEngine(opts: {
       z: pos[1],
       priority: 92
     })
+  }
+
+  // Centro Histórico temples & monuments identified vs INAH/OSM
+  // (scripts/build_monumentos_centro.py): many temple footprints exist in
+  // queretaro.json but unnamed, so the inventory supplies the names.
+  if (monumentosData?.monuments) {
+    const kindLabel: Record<string, string> = {
+      templo: 'Templo · Centro Histórico',
+      inmueble: 'Inmueble histórico · Centro Histórico',
+      fuente: 'Fuente · Centro Histórico',
+      monumento: 'Monumento · Centro Histórico'
+    }
+    for (const m of monumentosData.monuments) {
+      if (!insidePlayable(m.x, m.z)) continue
+      const norm = normalizeQuery(m.name)
+      if (!norm || seenKeys.has(`place:${norm}`)) continue
+      seenKeys.add(`place:${norm}`)
+      const subtitle = kindLabel[m.kind] || 'Monumento · Centro Histórico'
+      localEntries.push({
+        id: `mon:${norm}`,
+        kind: 'landmark',
+        title: m.name,
+        subtitle,
+        normTitle: norm,
+        normSearch: normalizeQuery(`${m.name} ${(m.aliases || []).join(' ')} ${subtitle}`),
+        x: m.x,
+        z: m.z,
+        priority: m.heroCandidate ? 91 : 88
+      })
+    }
   }
 
   // Named parks & named buildings from OSM
