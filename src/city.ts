@@ -3029,7 +3029,7 @@ function buildDistantHorizon(sampleY: (x: number, z: number) => number): THREE.G
     const z = Math.sin(ang) * rad
     // Stay strictly outside the playable built city box (perimeter
     // x [-1600, 1860], z [-1020, 1160] + ~80 m, incl. Av. Universidad slice)
-    if (x > -1680 && x < 1940 && z > -1100 && z < 1240) continue
+    if (x > -1855 && x < 1940 && z > -1100 && z < 1240) continue
     const w = 18 + r3 * 36
     const d = 14 + r4 * 30
     const tier = r2 < 0.72 ? 1 + Math.floor(r3 * 2) : 2 + Math.floor(r4 * 3)
@@ -3504,8 +3504,8 @@ export function buildCity(
     }
 
     // Constructed playable perimeter, audited against every developed zone
-    // (UrbanLab pilots union x [-1499, 1730] z [-965, 1105]; OSM buildings to
-    // x 1803; Universidad slice to x -1541) plus ~55-60 m so surrounding
+    // (UrbanLab pilots union x [-1717, 1730] z [-965, 1105] incl. Ezequiel
+    // Poniente; OSM buildings to x 1803) plus ~55-60 m so surrounding
     // streets stay drivable. The previous wall (x [-1540, 1780], z [-1010,
     // 1150]) touched the slice's west end — Ezequiel Montes bridge starts at
     // x -1541.3, OUTSIDE it — and left only 23 m to the farthest east OSM
@@ -3513,7 +3513,7 @@ export function buildCity(
     // then [-1540, 1600] z [-920, 1150]) also blocked driving inside built areas.
     const preX = rx
     const preZ = rz
-    rx = Math.max(-1600, Math.min(1860, rx))
+    rx = Math.max(-1775, Math.min(1860, rx))
     rz = Math.max(-1020, Math.min(1160, rz))
     const hitBoundary = rx !== preX || rz !== preZ
 

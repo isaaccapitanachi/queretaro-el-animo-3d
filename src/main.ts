@@ -83,7 +83,7 @@ async function init() {
   loaderFill.style.width = '30%'
   loaderStatus.textContent = 'Descargando trazo real de Querétaro...'
 
-  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, urbanlabAlamedaResp, urbanlabNororienteResp, universidadSliceResp, groundTex, pbrLib] = await Promise.all([
+  const [resp, denueResp, qrobusStopsResp, demResp, heightsResp, roofsResp, canopyResp, urbanlabZeneaResp, urbanlabMiradorResp, urbanlabCentroResp, urbanlabPonienteResp, urbanlabSurResp, urbanlabAlamedaResp, urbanlabNororienteResp, urbanlabEzequielResp, universidadSliceResp, groundTex, pbrLib] = await Promise.all([
     fetch('./data/queretaro.json'),
     fetch('./data/denue_queretaro.json').catch(() => null),
     fetch('./data/qrobus_stops.json').catch(() => null),
@@ -98,6 +98,7 @@ async function init() {
     fetch('./data/urbanlab_centro_sur.json').catch(() => null),
     fetch('./data/urbanlab_alameda_sur.json').catch(() => null),
     fetch('./data/urbanlab_nororiente.json').catch(() => null),
+    fetch('./data/urbanlab_ezequiel_poniente.json').catch(() => null),
     fetch('./data/universidad_slice.json').catch(() => null),
     new THREE.TextureLoader().loadAsync('./data/queretaro_aerial.jpg').catch(() => undefined),
     loadPbrMaterialLibrary().catch(() => null)
@@ -128,6 +129,8 @@ async function init() {
     urbanlabAlamedaResp && urbanlabAlamedaResp.ok ? ((await urbanlabAlamedaResp.json()) as UrbanLabPilotData) : null
   const urbanlabNororienteData =
     urbanlabNororienteResp && urbanlabNororienteResp.ok ? ((await urbanlabNororienteResp.json()) as UrbanLabPilotData) : null
+  const urbanlabEzequielData =
+    urbanlabEzequielResp && urbanlabEzequielResp.ok ? ((await urbanlabEzequielResp.json()) as UrbanLabPilotData) : null
   const universidadSliceData =
     universidadSliceResp && universidadSliceResp.ok ? ((await universidadSliceResp.json()) as UniversidadSliceData) : null
   const aerialOpts: AerialCityOptions = {
@@ -135,7 +138,7 @@ async function init() {
     roofColors: roofsData?.colors,
     canopyTrees: canopyData?.trees,
     urbanlabZenea: urbanlabZeneaData ?? undefined,
-    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData, urbanlabAlamedaData, urbanlabNororienteData].filter((p): p is UrbanLabPilotData => p !== null),
+    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData, urbanlabAlamedaData, urbanlabNororienteData, urbanlabEzequielData].filter((p): p is UrbanLabPilotData => p !== null),
     universidadSlice: universidadSliceData ?? undefined
   }
 
@@ -1873,7 +1876,7 @@ hudBackdrop.addEventListener('click', () => {
         const camFwdZ = -Math.cos(orbitYaw)
         const camRightX = Math.cos(orbitYaw)
         const camRightZ = -Math.sin(orbitYaw)
-        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x - (camRightX * dx - camFwdX * dy) * panScale, -1680, 1940)
+        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x - (camRightX * dx - camFwdX * dy) * panScale, -1855, 1940)
         freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z - (camRightZ * dx - camFwdZ * dy) * panScale, -1100, 1240)
       } else {
         orbitYaw -= dx * 0.0065
@@ -2056,7 +2059,7 @@ hudBackdrop.addEventListener('click', () => {
         const mvLen = Math.hypot(mvX, mvZ) || 1
         mvX /= mvLen
         mvZ /= mvLen
-        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x + mvX * panSpeed * dt, -1680, 1940)
+        freeCamTarget.x = THREE.MathUtils.clamp(freeCamTarget.x + mvX * panSpeed * dt, -1855, 1940)
         freeCamTarget.z = THREE.MathUtils.clamp(freeCamTarget.z + mvZ * panSpeed * dt, -1100, 1240)
       }
       const targetGroundY = terrain.sampleY(freeCamTarget.x, freeCamTarget.z) + 3.0

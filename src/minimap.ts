@@ -10,7 +10,7 @@ export class CityMinimap {
   private ctx: CanvasRenderingContext2D
   private baseCanvas: HTMLCanvasElement
   // Matches the drivable perimeter in city.ts (all UrbanLab pilots + margin)
-  private minX = -1600
+  private minX = -1775
   private maxX = 1860
   private minZ = -1020
   private maxZ = 1160
