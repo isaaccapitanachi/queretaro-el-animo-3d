@@ -167,7 +167,7 @@ async function init() {
     powerPreference: 'high-performance'
   })
   type HdResMode = 'auto' | 'high' | 'retina'
-  let hdResMode: HdResMode = 'high'
+  let hdResMode: HdResMode = 'auto'
   let forcedPixelRatio: number | null = null
   const computeTargetPixelRatio = (): number => {
     if (forcedPixelRatio !== null) return THREE.MathUtils.clamp(forcedPixelRatio, 0.5, 2.5)
@@ -795,10 +795,30 @@ async function init() {
   }
 
   // --- VEHICLE STATE ---
+  // Rotating start spots (one per restart, traffic-direction aligned):
+  //  1) Los Arcos from where the aqueduct/Calzada begins, eastbound carriageway
+  //     heading up toward Blvd. Bernardo Quintana / Milenio (not by El Tanque).
+  //  2) Ezequiel Montes × Av. Universidad junction, eastbound on the south
+  //     carriageway (Av. Universidad Oriente, oneway east).
+  //  3) Alameda on the Gómez Morín side: Av. Luis Pasteur Sur southbound
+  //     carriageway beside the complex (oneway south).
+  const START_SPOTS = [
+    { id: 'arcos-inicio', x: 645, z: 124, yaw: yawTo(78, -58) },
+    { id: 'ezequiel-universidad', x: -1482.0, z: -445.22, yaw: -1.0111 },
+    { id: 'alameda-gomez-morin', x: -66, z: 735, yaw: yawTo(28, 77) }
+  ]
+  let startSpotIdx = 0
+  try {
+    startSpotIdx = Math.floor(Number(localStorage.getItem('q3d-start-index')) || 0) % START_SPOTS.length
+    localStorage.setItem('q3d-start-index', String((startSpotIdx + 1) % START_SPOTS.length))
+  } catch {
+    startSpotIdx = 0
+  }
+  const startSpot = START_SPOTS[startSpotIdx]
   const vehicle = {
-    x: SPOTS.arcos.x,
-    z: SPOTS.arcos.z,
-    yaw: SPOTS.arcos.yaw,
+    x: startSpot.x,
+    z: startSpot.z,
+    yaw: startSpot.yaw,
     speed: 0,
     steer: 0,
     honkTimer: 0
@@ -816,8 +836,8 @@ async function init() {
     const yBehind = terrain.sampleY(x - fwdX * 1.8, z - fwdZ * 1.8)
     return THREE.MathUtils.clamp(Math.atan2(yAhead - yBehind, 3.6), -0.25, 0.25)
   }
-  let timeOfDay: TimeOfDay = 'day'
-  let weatherMode: WeatherMode = 'clear'
+  let timeOfDay: TimeOfDay = 'golden'
+  let weatherMode: WeatherMode = 'sunshower'
   let baseSunIntensity = 2.38
   let phraseIdx = 0
 
@@ -933,7 +953,7 @@ async function init() {
     }
   }
 
-  let surfaceMode: SurfaceMode = 'dry'
+  let surfaceMode: SurfaceMode = 'damp'
   const syncEffectiveSurface = () => {
     const wetness = weatherMode === 'sunshower' ? 0.95 : surfaceMode === 'damp' ? 0.55 : 0.0
     city.setWetness(wetness)
@@ -2138,10 +2158,14 @@ hudBackdrop.addEventListener('click', () => {
     applyResolution()
   })
 
-  // Initial mood & vehicle — Día + March '13 + HD por defecto para revisión ágil
-  // (temporal: el arranque clásico era Atardecer + El Ánimo + PS1)
-  applyTimeOfDay('day')
+  // Initial mood & vehicle — reference configuration: Hora dorada + Chubasco
+  // (Sunshower) + HD 1× + superficie húmeda + Bloom/Halation, March '13, and a
+  // rotating start spot (see START_SPOTS above).
+  postFx.setEnabled(postFxToggle.checked)
+  applyWeatherMode('sunshower')
+  applyTimeOfDay('golden')
   applySurfaceMode(surfaceMode)
+  applyHdResMode('auto')
   vehicleElev = terrain.sampleY(vehicle.x, vehicle.z)
   vehiclePitch = computeSlopePitch(vehicle.x, vehicle.z, vehicle.yaw)
   activeVehicle.root.position.set(vehicle.x, vehicleElev, vehicle.z)
