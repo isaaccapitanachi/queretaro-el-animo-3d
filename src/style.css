@@ -613,6 +613,82 @@ body.theme-night #brand-time-icon .icon-night {
   color: var(--animo-yellow);
 }
 
+/* Full map popup (tap the corner minimap) */
+.bigmap-card {
+  width: min(720px, 100%);
+}
+
+.bigmap-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.bigmap-btn {
+  padding: 0.5rem 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #eef2f7;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.bigmap-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.bigmap-btn.active {
+  background: rgba(247, 198, 0, 0.16);
+  border-color: var(--animo-yellow);
+  color: var(--animo-yellow);
+}
+
+.bigmap-zoom-label {
+  min-width: 3.2rem;
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.05rem;
+  color: #eef2f7;
+}
+
+#bigmap-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: grab;
+  touch-action: none;
+}
+
+#bigmap-canvas:active {
+  cursor: grabbing;
+}
+
+.bigmap-hint {
+  margin: 10px 0 2px;
+  text-align: center;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #67e8f9;
+}
+
+.bigmap-note {
+  margin: 0;
+  text-align: center;
+  font-size: 0.82rem;
+  color: rgba(238, 242, 247, 0.72);
+}
+
+#minimap {
+  cursor: pointer;
+}
+
 /* Spots list inside its popup (dark card overrides) */
 .hud-submenu .spot-menu-static {
   border-color: rgba(255, 255, 255, 0.1);

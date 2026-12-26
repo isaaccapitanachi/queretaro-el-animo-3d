@@ -64,6 +64,14 @@ async function init() {
   const hudMenu = document.getElementById('hud-menu')!
   const hudBackdrop = document.getElementById('hud-backdrop')!
   const hudSubmenu = document.getElementById('hud-submenu')!
+  const hudBigmap = document.getElementById('hud-bigmap')!
+  const bigmapCanvas = document.getElementById('bigmap-canvas') as HTMLCanvasElement
+  const bigmapCloseBtn = document.getElementById('bigmap-close')!
+  const bigMapZoomInBtn = document.getElementById('bigmap-zoom-in') as HTMLButtonElement
+  const bigMapZoomOutBtn = document.getElementById('bigmap-zoom-out') as HTMLButtonElement
+  const bigMapZoomLabel = document.getElementById('bigmap-zoom-label')!
+  const bigMapCarBtn = document.getElementById('bigmap-car') as HTMLButtonElement
+  const bigMapWorldBtn = document.getElementById('bigmap-world') as HTMLButtonElement
   const menuValueVehicle = document.getElementById('menu-value-vehicle')!
   const menuValueTime = document.getElementById('menu-value-time')!
   const menuValueCamera = document.getElementById('menu-value-camera')!
@@ -133,12 +141,13 @@ async function init() {
     urbanlabEzequielResp && urbanlabEzequielResp.ok ? ((await urbanlabEzequielResp.json()) as UrbanLabPilotData) : null
   const universidadSliceData =
     universidadSliceResp && universidadSliceResp.ok ? ((await universidadSliceResp.json()) as UniversidadSliceData) : null
+  const urbanlabPilotsList = [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData, urbanlabAlamedaData, urbanlabNororienteData, urbanlabEzequielData].filter((p): p is UrbanLabPilotData => p !== null)
   const aerialOpts: AerialCityOptions = {
     groundTex,
     roofColors: roofsData?.colors,
     canopyTrees: canopyData?.trees,
     urbanlabZenea: urbanlabZeneaData ?? undefined,
-    urbanlabPilots: [urbanlabMiradorData, urbanlabCentroData, urbanlabPonienteData, urbanlabSurData, urbanlabAlamedaData, urbanlabNororienteData, urbanlabEzequielData].filter((p): p is UrbanLabPilotData => p !== null),
+    urbanlabPilots: urbanlabPilotsList,
     universidadSlice: universidadSliceData ?? undefined
   }
 
@@ -668,7 +677,12 @@ async function init() {
   let activeVehicleId: VehicleId = 'march'
   let activeVehicle: PlayerVehicle = vehicles.march
 
-  const minimap = new CityMinimap(minimapCanvas, cityData)
+  const minimap = new CityMinimap(
+    minimapCanvas,
+    cityData,
+    urbanlabZeneaData ? [urbanlabZeneaData, ...urbanlabPilotsList] : urbanlabPilotsList,
+    universidadSliceData?.riverPtsExtended ?? []
+  )
   const audio = new AnimoAudio()
 
   // --- VERIFIED STREET TELEPORT SPOTS ---
@@ -1156,7 +1170,7 @@ async function init() {
   }
 
   const updateHudBackdrop = () => {
-    hudBackdrop.hidden = hudMenu.hidden && hudSubmenu.hidden
+    hudBackdrop.hidden = hudMenu.hidden && hudSubmenu.hidden && hudBigmap.hidden
   }
 
   const spotSearchInput = document.getElementById('spot-search-input') as HTMLInputElement
@@ -1397,8 +1411,149 @@ async function init() {
     menuBtn.classList.toggle('active', open)
     menuBtn.setAttribute('aria-expanded', String(open))
     if (!open) closeSubmenu()
+    else closeBigMap()
     updateHudBackdrop()
   }
+
+  // --- Full map popup (tap the corner minimap, Drive Slovenia style) ---
+  let bigMapOpen = false
+  let bigMapZoom = 1
+  let bigMapFollowCar = false
+  let bigMapLastDrawMs = 0
+  const bigMapCenter = { x: 0, z: 0 }
+  const bigMapWorldCenter = () => {
+    const b = minimap.worldBounds()
+    return { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 }
+  }
+  const syncBigMapButtons = () => {
+    bigMapZoomLabel.textContent = `${bigMapZoom < 2 ? bigMapZoom.toFixed(1).replace(/\.0$/, '') : Math.round(bigMapZoom)}×`
+    bigMapCarBtn.classList.toggle('active', bigMapFollowCar)
+    bigMapWorldBtn.classList.toggle('active', !bigMapFollowCar)
+  }
+  const setBigMapZoom = (z: number) => {
+    bigMapZoom = THREE.MathUtils.clamp(z, 1, 10)
+    if (bigMapZoom <= 1.001) {
+      bigMapZoom = 1
+      bigMapFollowCar = false
+      const c = bigMapWorldCenter()
+      bigMapCenter.x = c.x
+      bigMapCenter.z = c.z
+    }
+    syncBigMapButtons()
+  }
+  const drawBigMap = (force = false) => {
+    if (!bigMapOpen) return
+    const now = performance.now()
+    if (!force && now - bigMapLastDrawMs < 90) return
+    bigMapLastDrawMs = now
+    if (bigMapFollowCar) {
+      bigMapCenter.x = vehicle.x
+      bigMapCenter.z = vehicle.z
+    }
+    minimap.drawFullMap(bigmapCanvas, vehicle.x, vehicle.z, vehicle.yaw, bigMapCenter.x, bigMapCenter.z, bigMapZoom)
+  }
+  const openBigMap = () => {
+    setHudMenuOpen(false) // closeSubmenu() also hides every .submenu-card…
+    const card = hudBigmap.querySelector<HTMLElement>('.bigmap-card')
+    if (card) card.hidden = false // …so explicitly re-show the map card
+    bigMapOpen = true
+    hudBigmap.hidden = false
+    bigMapFollowCar = false
+    const c = bigMapWorldCenter()
+    bigMapCenter.x = c.x
+    bigMapCenter.z = c.z
+    setBigMapZoom(1)
+    updateHudBackdrop()
+    drawBigMap(true)
+  }
+  const closeBigMap = () => {
+    if (!bigMapOpen) return
+    bigMapOpen = false
+    hudBigmap.hidden = true
+    updateHudBackdrop()
+  }
+  minimapCanvas.addEventListener('click', (e) => {
+    e.stopPropagation()
+    openBigMap()
+  })
+  bigmapCloseBtn.addEventListener('click', () => closeBigMap())
+  bigMapZoomInBtn.addEventListener('click', () => {
+    setBigMapZoom(bigMapZoom * 1.6)
+    drawBigMap(true)
+  })
+  bigMapZoomOutBtn.addEventListener('click', () => {
+    setBigMapZoom(bigMapZoom / 1.6)
+    drawBigMap(true)
+  })
+  bigMapCarBtn.addEventListener('click', () => {
+    bigMapFollowCar = true
+    bigMapCenter.x = vehicle.x
+    bigMapCenter.z = vehicle.z
+    if (bigMapZoom < 4) bigMapZoom = 4
+    syncBigMapButtons()
+    drawBigMap(true)
+  })
+  bigMapWorldBtn.addEventListener('click', () => {
+    setBigMapZoom(1)
+    drawBigMap(true)
+  })
+  bigmapCanvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1
+      const clamped = THREE.MathUtils.clamp(e.deltaY * unit, -320, 320)
+      setBigMapZoom(bigMapZoom * Math.exp(-clamped * 0.0016))
+      drawBigMap(true)
+    },
+    { passive: false }
+  )
+  const bigMapPointers = new Map<number, { x: number; y: number }>()
+  let bigMapDragLast: { x: number; y: number } | null = null
+  let bigMapPinchLast = 0
+  bigmapCanvas.addEventListener('pointerdown', (e) => {
+    bigmapCanvas.setPointerCapture(e.pointerId)
+    bigMapPointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (bigMapPointers.size === 1) bigMapDragLast = { x: e.clientX, y: e.clientY }
+    bigMapPinchLast = 0
+  })
+  bigmapCanvas.addEventListener('pointermove', (e) => {
+    if (!bigMapPointers.has(e.pointerId)) return
+    bigMapPointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (bigMapPointers.size === 2) {
+      const [p1, p2] = [...bigMapPointers.values()]
+      const d = Math.hypot(p1.x - p2.x, p1.y - p2.y)
+      if (bigMapPinchLast > 0 && d > 0) setBigMapZoom(bigMapZoom * (d / bigMapPinchLast))
+      bigMapPinchLast = d
+      drawBigMap(true)
+    } else if (bigMapPointers.size === 1 && bigMapDragLast) {
+      const scaleToCanvas = bigmapCanvas.width / Math.max(1, bigmapCanvas.clientWidth)
+      const mpp = minimap.fullMapMetersPerPixel(bigmapCanvas, bigMapZoom)
+      bigMapCenter.x = THREE.MathUtils.clamp(
+        bigMapCenter.x - (e.clientX - bigMapDragLast.x) * scaleToCanvas * mpp.x,
+        minimap.worldBounds().minX - 200,
+        minimap.worldBounds().maxX + 200
+      )
+      bigMapCenter.z = THREE.MathUtils.clamp(
+        bigMapCenter.z - (e.clientY - bigMapDragLast.y) * scaleToCanvas * mpp.z,
+        minimap.worldBounds().minZ - 200,
+        minimap.worldBounds().maxZ + 200
+      )
+      bigMapDragLast = { x: e.clientX, y: e.clientY }
+      if (bigMapFollowCar) {
+        bigMapFollowCar = false
+        syncBigMapButtons()
+      }
+      drawBigMap(true)
+    }
+  })
+  const endBigMapPointer = (e: PointerEvent) => {
+    bigMapPointers.delete(e.pointerId)
+    if (bigMapPointers.size < 2) bigMapPinchLast = 0
+    if (bigMapPointers.size === 0) bigMapDragLast = null
+  }
+  bigmapCanvas.addEventListener('pointerup', endBigMapPointer)
+  bigmapCanvas.addEventListener('pointercancel', endBigMapPointer)
 
   const teleportToCoords = (
     x: number,
@@ -1665,7 +1820,8 @@ document.getElementById('btn-resume')!.addEventListener('click', () => {
 })
 
 hudBackdrop.addEventListener('click', () => {
-  if (!hudSubmenu.hidden) closeSubmenu()
+  if (bigMapOpen) closeBigMap()
+  else if (!hudSubmenu.hidden) closeSubmenu()
   else setHudMenuOpen(false)
 })
 
@@ -1695,7 +1851,7 @@ hudBackdrop.addEventListener('click', () => {
 
   window.addEventListener('click', (e) => {
     const target = e.target as Node
-    if (!hudMenu.contains(target) && !hudSubmenu.contains(target) && !menuBtn.contains(target)) {
+    if (!hudMenu.contains(target) && !hudSubmenu.contains(target) && !hudBigmap.contains(target) && !menuBtn.contains(target)) {
       setHudMenuOpen(false)
     }
   })
@@ -1778,7 +1934,8 @@ hudBackdrop.addEventListener('click', () => {
     keys.add(code)
 
     if (code === 'Escape') {
-      if (!hudSubmenu.hidden) closeSubmenu()
+      if (bigMapOpen) closeBigMap()
+      else if (!hudSubmenu.hidden) closeSubmenu()
       else setHudMenuOpen(false)
     } else if ((code === 'Space' || code === 'KeyH') && !e.repeat) {
       triggerAnimoShout()
@@ -2320,6 +2477,7 @@ hudBackdrop.addEventListener('click', () => {
     speedReadout.textContent = `${kmh} km/h`
     headingReadout.textContent = headingToCompass(vehicle.yaw)
     minimap.update(vehicle.x, vehicle.z, vehicle.yaw)
+    drawBigMap()
 
     districtTimer += dt
     if (districtTimer > 0.25) {

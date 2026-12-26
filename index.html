@@ -299,10 +299,30 @@
       </div>
       </div>
 
+      <!-- Full map popup (tap the corner minimap): developed area highlighted -->
+      <div id="hud-bigmap" class="hud-submenu" hidden>
+        <div class="submenu-card bigmap-card">
+          <div class="submenu-head">
+            <h3><span class="submenu-slash" aria-hidden="true"></span>Mapa</h3>
+            <button type="button" class="submenu-close" id="bigmap-close" aria-label="Cerrar mapa">✕</button>
+          </div>
+          <div class="bigmap-controls">
+            <button type="button" class="bigmap-btn" id="bigmap-zoom-out" aria-label="Alejar">−</button>
+            <span class="bigmap-zoom-label" id="bigmap-zoom-label">1×</span>
+            <button type="button" class="bigmap-btn" id="bigmap-zoom-in" aria-label="Acercar">+</button>
+            <button type="button" class="bigmap-btn bigmap-mode" id="bigmap-car">Mi auto</button>
+            <button type="button" class="bigmap-btn bigmap-mode active" id="bigmap-world">Toda la zona</button>
+          </div>
+          <canvas id="bigmap-canvas" width="960" height="640"></canvas>
+          <p class="bigmap-hint">Rueda o pellizco para acercar · arrastra para mover</p>
+          <p class="bigmap-note">El borde amarillo marca la zona construida y transitable de Querétaro.</p>
+        </div>
+      </div>
+
       <!-- Bottom-left minimap + compact location dropdown -->
       <aside class="hud-map">
         <div class="minimap-frame">
-          <canvas id="minimap" width="352" height="352"></canvas>
+          <canvas id="minimap" width="352" height="352" title="Toca para abrir el mapa completo"></canvas>
         </div>
         <div class="minimap-meta">
           <span id="speed-readout">0 km/h</span>

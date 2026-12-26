@@ -1,4 +1,4 @@
-import type { CityData } from './types'
+import type { CityData, UrbanLabPilotData, Vec2 } from './types'
 
 /**
  * Refined 2D real-time minimap aligned with the tighter built perimeter of Querétaro:
@@ -23,13 +23,27 @@ export class CityMinimap {
   // viewport samples it at ~1:1 instead of magnifying a low-resolution raster.
   private static readonly BASE_SUPERSAMPLE = 4
 
-  constructor(canvas: HTMLCanvasElement, data: CityData) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    data: CityData,
+    pilots: UrbanLabPilotData[] = [],
+    riverPts: Vec2[] = []
+  ) {
     this.canvas = canvas
     this.ctx = canvas.getContext('2d')!
     this.baseCanvas = document.createElement('canvas')
     this.baseCanvas.width = canvas.width * CityMinimap.BASE_SUPERSAMPLE
-    this.baseCanvas.height = canvas.height * CityMinimap.BASE_SUPERSAMPLE
-    this.renderBase(data)
+    // Match the world rectangle aspect (x span > z span) so north-up views are
+    // not vertically stretched; corner minimap scale derives from width only.
+    this.baseCanvas.height = Math.round(
+      (this.baseCanvas.width * (this.maxZ - this.minZ)) / (this.maxX - this.minX)
+    )
+    this.renderBase(data, pilots, riverPts)
+  }
+
+  /** Playable (developed) world rectangle, same bounds as the base map. */
+  public worldBounds() {
+    return { minX: this.minX, maxX: this.maxX, minZ: this.minZ, maxZ: this.maxZ }
   }
 
   /** World → base-map pixel coordinates (the high-resolution offscreen map). */
@@ -39,7 +53,7 @@ export class CityMinimap {
     return [u * this.baseCanvas.width, v * this.baseCanvas.height]
   }
 
-  private renderBase(data: CityData) {
+  private renderBase(data: CityData, pilots: UrbanLabPilotData[], riverPts: Vec2[]) {
     const ctx = this.baseCanvas.getContext('2d')!
     const w = this.baseCanvas.width
     const h = this.baseCanvas.height
@@ -56,6 +70,36 @@ export class CityMinimap {
       const [bx, by] = this.toCanvas(pts[0][0], pts[0][1])
       if (bx < -4 || bx > w + 4 || by < -4 || by > h + 4) continue
       ctx.fillRect(bx - 2.2, by - 2.2, 4.4, 4.4)
+    }
+
+    // UrbanLab pilot footprints (Catastro fine geometry): same dot treatment so
+    // developed zones (incl. areas with no OSM buildings) read as built fabric.
+    ctx.fillStyle = 'rgba(158, 136, 112, 0.4)'
+    for (const pilot of pilots) {
+      for (const b of pilot.buildings || []) {
+        const pts = b.p
+        if (pts.length < 3) continue
+        const [bx, by] = this.toCanvas(pts[0][0], pts[0][1])
+        if (bx < -4 || bx > w + 4 || by < -4 || by > h + 4) continue
+        ctx.fillRect(bx - 2.2, by - 2.2, 4.4, 4.4)
+      }
+    }
+
+    // Rio Queretaro channel (Universidad slice axis)
+    if (riverPts.length >= 2) {
+      ctx.save()
+      ctx.strokeStyle = 'rgba(94, 158, 193, 0.85)'
+      ctx.lineWidth = 5
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.beginPath()
+      riverPts.forEach(([x, z], i) => {
+        const [cx, cy] = this.toCanvas(x, z)
+        if (i === 0) ctx.moveTo(cx, cy)
+        else ctx.lineTo(cx, cy)
+      })
+      ctx.stroke()
+      ctx.restore()
     }
 
     // Parks (exact rotated Alameda Hidalgo between Zaragoza/Pasteur/Constituyentes/Corregidora)
@@ -142,6 +186,7 @@ export class CityMinimap {
     drawLabel('CENTRO', -700, 10, '#5a4a3c', -18, 3)
     drawLabel('ALAMEDA', -296, 560, '#375c28', -20, 3)
     drawLabel('LOS ARCOS', 1020, -245, '#8f3a2a', -26, -7)
+    drawLabel('UNIVERSIDAD', -1050, -620, '#2f6f8f', -34, 3)
   }
 
   public invalidate() {
@@ -226,6 +271,128 @@ export class CityMinimap {
     ctx.lineWidth = 3
     ctx.strokeStyle = 'rgba(20, 18, 16, 0.9)'
     ctx.stroke()
+    ctx.restore()
+  }
+
+  /** World metres per screen pixel for the full-map view at a given zoom (for panning). */
+  public fullMapMetersPerPixel(canvas: HTMLCanvasElement, zoom: number) {
+    const fit = Math.min(canvas.width / this.baseCanvas.width, canvas.height / this.baseCanvas.height)
+    return {
+      x: (this.maxX - this.minX) / (this.baseCanvas.width * fit * zoom),
+      z: (this.maxZ - this.minZ) / (this.baseCanvas.height * fit * zoom)
+    }
+  }
+
+  /**
+   * Full-map view (Drive Slovenia style): north-up rendering of the same base
+   * map, centred on (centerX, centerZ) at `zoom` (1 = whole developed area),
+   * with the playable/developed rectangle highlighted and a heading arrow.
+   */
+  public drawFullMap(
+    canvas: HTMLCanvasElement,
+    carX: number,
+    carZ: number,
+    carYaw: number,
+    centerX: number,
+    centerZ: number,
+    zoom: number
+  ) {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const w = canvas.width
+    const h = canvas.height
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.fillStyle = '#101b28'
+    ctx.fillRect(0, 0, w, h)
+
+    const fit = Math.min(w / this.baseCanvas.width, h / this.baseCanvas.height)
+    const scale = fit * zoom
+    const [bcx, bcy] = this.toCanvas(centerX, centerZ)
+    const toScreen = (x: number, z: number): [number, number] => {
+      const [bx, by] = this.toCanvas(x, z)
+      return [w / 2 + (bx - bcx) * scale, h / 2 + (by - bcy) * scale]
+    }
+
+    ctx.save()
+    ctx.translate(w / 2, h / 2)
+    ctx.scale(scale, scale)
+    ctx.translate(-bcx, -bcy)
+    ctx.drawImage(this.baseCanvas, 0, 0)
+    ctx.restore()
+
+    // Developed-area highlight: dim everything outside the playable rectangle,
+    // tint inside and stroke the border in the project yellow.
+    const [rx0, ry0] = toScreen(this.minX, this.minZ)
+    const [rx1, ry1] = toScreen(this.maxX, this.maxZ)
+    ctx.save()
+    ctx.fillStyle = 'rgba(247, 198, 0, 0.07)'
+    ctx.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0)
+    ctx.fillStyle = 'rgba(10, 16, 24, 0.5)'
+    ctx.fillRect(0, 0, w, Math.max(0, ry0))
+    ctx.fillRect(0, Math.min(h, ry1), w, h - Math.min(h, ry1))
+    ctx.fillRect(0, ry0, Math.max(0, rx0), ry1 - ry0)
+    ctx.fillRect(Math.min(w, rx1), ry0, w - Math.min(w, rx1), ry1 - ry0)
+    ctx.strokeStyle = '#f7c600'
+    ctx.lineWidth = 3
+    ctx.strokeRect(rx0, ry0, rx1 - rx0, ry1 - ry0)
+    ctx.restore()
+
+    // Place labels only when zoomed out enough for them to read
+    if (zoom <= 2.5) {
+      const labels: [string, number, number, string][] = [
+        ['CENTRO', -700, 10, '#5a4a3c'],
+        ['ALAMEDA', -296, 560, '#375c28'],
+        ['LOS ARCOS', 1020, -245, '#8f3a2a'],
+        ['UNIVERSIDAD', -1050, -620, '#2f6f8f']
+      ]
+      ctx.save()
+      ctx.font = `800 ${Math.round(h * 0.032)}px "Plus Jakarta Sans", sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = 4
+      ctx.strokeStyle = 'rgba(243, 238, 230, 0.92)'
+      for (const [text, lx, lz, color] of labels) {
+        const [sx, sy] = toScreen(lx, lz)
+        if (sx < -80 || sx > w + 80 || sy < -30 || sy > h + 30) continue
+        ctx.strokeText(text, sx, sy)
+        ctx.fillStyle = color
+        ctx.fillText(text, sx, sy)
+      }
+      ctx.restore()
+    }
+
+    // Vehicle arrow, north-up, yellow like Drive Slovenia
+    const [sx, sy] = toScreen(carX, carZ)
+    if (sx >= -40 && sx <= w + 40 && sy >= -40 && sy <= h + 40) {
+      const fwdAngle = Math.atan2(-Math.cos(carYaw), -Math.sin(carYaw))
+      ctx.save()
+      ctx.translate(sx, sy)
+      ctx.rotate(fwdAngle + Math.PI / 2)
+      ctx.beginPath()
+      ctx.moveTo(0, -19)
+      ctx.lineTo(11, 13)
+      ctx.lineTo(0, 6)
+      ctx.lineTo(-11, 13)
+      ctx.closePath()
+      ctx.fillStyle = '#f7c600'
+      ctx.fill()
+      ctx.lineWidth = 2.5
+      ctx.strokeStyle = 'rgba(13, 20, 32, 0.95)'
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // North marker
+    ctx.save()
+    ctx.font = `800 ${Math.round(h * 0.04)}px "Plus Jakarta Sans", sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = 3
+    ctx.strokeStyle = 'rgba(16, 27, 40, 0.9)'
+    ctx.strokeText('N ↑', w - 26, 24)
+    ctx.fillStyle = '#f7c600'
+    ctx.fillText('N ↑', w - 26, 24)
     ctx.restore()
   }
 }
