@@ -681,7 +681,14 @@ async function init() {
     minimapCanvas,
     cityData,
     urbanlabZeneaData ? [urbanlabZeneaData, ...urbanlabPilotsList] : urbanlabPilotsList,
-    universidadSliceData?.riverPtsExtended ?? []
+    universidadSliceData?.riverPtsExtended ?? [],
+    universidadSliceData
+      ? [
+          universidadSliceData.northRoad,
+          universidadSliceData.southRoad,
+          ...universidadSliceData.bridges.filter((b) => b.kind === 'vehicular').map((b) => b.pts)
+        ]
+      : []
   )
   const audio = new AnimoAudio()
 

@@ -100,7 +100,8 @@ export class CityMinimap {
     canvas: HTMLCanvasElement,
     data: CityData,
     pilots: UrbanLabPilotData[] = [],
-    riverPts: Vec2[] = []
+    riverPts: Vec2[] = [],
+    sliceRoads: Vec2[][] = []
   ) {
     this.canvas = canvas
     this.ctx = canvas.getContext('2d')!
@@ -119,6 +120,11 @@ export class CityMinimap {
       if (r.p.length < 2) continue
       const tier: RoadLine['tier'] = r.k === 'T' || r.k === 'P' || r.k === 'S' ? 2 : r.k === 'R' ? 1 : 0
       this.roads.push({ pts: r.p, tier, w: r.w, ...bboxOf(r.p) })
+    }
+    // Universidad slice carriageways/bridges (the rendered roads in 3D; their
+    // geometry diverges from the base OSM centrelines toward the BQ end)
+    for (const pts of sliceRoads) {
+      if (pts.length >= 2) this.roads.push({ pts, tier: 2, w: 9.0, ...bboxOf(pts) })
     }
     if (riverPts.length >= 2) this.river.push({ pts: riverPts, ...bboxOf(riverPts) })
     this.aqueduct = data.landmarks.acueducto_line
@@ -219,8 +225,8 @@ export class CityMinimap {
     ctx.fillStyle = COL.bg
     ctx.fillRect(0, 0, w, h)
 
-    // Heading-up viewport, ~620 m across (Drive Slovenia corner minimap)
-    const viewMeters = 620
+    // Heading-up viewport, ~360 m across (Drive Slovenia corner minimap)
+    const viewMeters = 360
     const scale = w / viewMeters
     const fwdAngle = Math.atan2(-Math.cos(yaw), -Math.sin(yaw))
     const rot = -Math.PI / 2 - fwdAngle
@@ -251,14 +257,14 @@ export class CityMinimap {
     ctx.fillText('N', cx + Math.cos(na) * nr, cy + Math.sin(na) * nr)
     ctx.restore()
 
-    // Fixed up-pointing vehicle arrow
+    // Fixed up-pointing vehicle arrow (large, Slovenia style)
     ctx.save()
     ctx.translate(cx, cy)
     ctx.beginPath()
-    ctx.moveTo(0, -21)
-    ctx.lineTo(12, 14)
-    ctx.lineTo(0, 7)
-    ctx.lineTo(-12, 14)
+    ctx.moveTo(0, -30)
+    ctx.lineTo(17, 20)
+    ctx.lineTo(0, 10)
+    ctx.lineTo(-17, 20)
     ctx.closePath()
     ctx.fillStyle = '#ffffff'
     ctx.fill()
@@ -354,18 +360,20 @@ export class CityMinimap {
       ctx.restore()
     }
 
-    // Vehicle arrow, north-up, their signal-yellow
+    // Vehicle arrow, north-up, their signal-yellow — large like Slovenia's
+    // own-car arrow (r 26 in their chart space, scaled to our canvas)
     const [sx, sy] = toScreen(carX, carZ)
-    if (sx >= -40 && sx <= w + 40 && sy >= -40 && sy <= h + 40) {
+    if (sx >= -60 && sx <= w + 60 && sy >= -60 && sy <= h + 60) {
       const fwdAngle = Math.atan2(-Math.cos(carYaw), -Math.sin(carYaw))
+      const r = Math.max(32, h * 0.058)
       ctx.save()
       ctx.translate(sx, sy)
       ctx.rotate(fwdAngle + Math.PI / 2)
       ctx.beginPath()
-      ctx.moveTo(0, -19)
-      ctx.lineTo(11, 13)
-      ctx.lineTo(0, 6)
-      ctx.lineTo(-11, 13)
+      ctx.moveTo(0, -r)
+      ctx.lineTo(0.68 * r, 0.72 * r)
+      ctx.lineTo(0, 0.39 * r)
+      ctx.lineTo(-0.68 * r, 0.72 * r)
       ctx.closePath()
       ctx.fillStyle = '#d9ff37'
       ctx.fill()
